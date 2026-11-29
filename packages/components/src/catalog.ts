@@ -86,6 +86,31 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
     ],
   },
   {
+    name: 'hscroll',
+    category: 'image',
+    summary: '横向画廊：一排图可左右滑（overflow-x + 超宽内层，纯 CSS）；不写 scroll 就退化成纵向图片流。',
+    example: `:::hscroll{scroll="true" item="70" hint="左右滑动查看"}
+![第一张](https://example.com/1.jpg)
+![第二张](https://example.com/2.jpg)
+![第三张](https://example.com/3.jpg)
+:::`,
+    props: [
+      { name: 'scroll', type: 'boolean', description: '显式开启横向滑动（不写 / 只有一张图 → 纵向图片流，不出滚动条）', default: 'false' },
+      { name: 'item', type: 'number', description: '每项占容器宽度百分比（20~100）', default: '78' },
+      { name: 'space', type: 'css 长度', description: '项间距（用子项右内边距实现，不用 flex gap）', default: '10px' },
+      { name: 'gap', type: 'css 长度', description: '容器下外边距', default: '主题块间距' },
+      { name: 'radius', type: 'css 长度', description: '图片圆角（不要写在滚动容器上）', default: '主题小圆角' },
+      { name: 'hint', type: 'text', description: '滑动提示文案；hint=false 关掉', default: '左右滑动查看' },
+      { name: 'hint-color', type: '颜色', description: '提示文案颜色（深色块里要传）', default: '主题弱文本色' },
+      { name: 'fade', type: 'boolean | css 长度', description: '右侧遮挡渐变宽度；false 关掉', default: '28px' },
+      { name: 'fade-color', type: '颜色', description: '渐变渐到的底色（必须与真正的背景一致）', default: '#ffffff' },
+      { name: 'edge', type: 'boolean | number', description: '是否左右出血到容器边缘（同 :::bleed）', default: 'false' },
+    ],
+    notes:
+      '真机读者端的滑动手感**未经仓库链路验证**（见 docs/design/poster-layout.md §35.6）：本组件只保证排版、属性存活与退化行为。' +
+      '滚动容器上刻意不加 border-radius / background-clip / 内边距 —— 它们会跟着内容被滚动视口裁掉。',
+  },
+  {
     name: 'image-card',
     category: 'image',
     summary: '图文卡片：左图右文或上图下文，带标题与描述。',
@@ -620,6 +645,7 @@ export const COMPONENT_SLOTS: Record<string, string[]> = {
   overlap: ['root', '*', 'body'],
   split: ['root', '*', 'body'],
   col: ['root', '*', 'body'],
+  hscroll: ['root', '*', 'body', 'hint'],
 }
 
 /** 取某组件支持的寻址键；未登记则返回通用的 root / *。 */

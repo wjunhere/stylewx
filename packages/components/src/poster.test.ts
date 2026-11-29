@@ -238,6 +238,96 @@ describe('split / col：两栏拼贴', () => {
   })
 })
 
+describe('hscroll：横向画廊', () => {
+  const THREE = '![一](https://x/1.jpg)\n![二](https://x/2.jpg)\n![三](https://x/3.jpg)'
+
+  it('不写 scroll：退化成纵向图片流，不出横向滚动条', () => {
+    const html = render(`:::hscroll\n${THREE}\n:::`)
+    expect(html).not.toContain('overflow-x')
+    expect(html).toContain('width:100%')
+    // 三张图各自一块，纵向排开
+    expect(html.split('<img ').length - 1).toBe(3)
+  })
+
+  it('只有一张图时就算写了 scroll 也不横向滚', () => {
+    const html = render(':::hscroll{scroll="true"}\n![唯一](https://x/1.jpg)\n:::')
+    expect(html).not.toContain('overflow-x')
+    expect(html).not.toContain('左右滑动查看')
+  })
+
+  it('正文里没有图片时退化为普通 Markdown（不吞内容）', () => {
+    const html = render(':::hscroll{scroll="true"}\n这里一个字也没有图\n:::')
+    expect(html).toContain('这里一个字也没有图')
+    expect(html).not.toContain('overflow-x')
+  })
+
+  it('scroll 开启：overflow-x 在滚动容器，超宽 track + 子项定宽', () => {
+    const html = render(`:::hscroll{scroll="true"}\n${THREE}\n:::`)
+    expect(html).toContain('overflow-x:auto')
+    // 3 张 × 78% = 234%，子项 100/3 = 33.333%
+    expect(html).toContain('width:234%')
+    expect(html).toContain('width:33.333%')
+  })
+
+  it('item / space 参数生效（张数变了也不用改常量）', () => {
+    const five = ['1', '2', '3', '4', '5'].map((i) => `![${i}](https://x/${i}.jpg)`).join('\n')
+    const html = render(`:::hscroll{scroll="true" item="70" space="6"}\n${five}\n:::`)
+    expect(html).toContain('width:350%') // 5 × 70%
+    expect(html).toContain('width:20%') // 100 / 5
+    expect(html).toContain('padding-right:6px')
+  })
+
+  it('图片不被压扁拉长：display:block + width:100% + height:auto', () => {
+    const html = render(`:::hscroll{scroll="true"}\n${THREE}\n:::`)
+    const img = /<img [^>]*style="([^"]*)"/.exec(html)?.[1] ?? ''
+    expect(img).toContain('width:100%')
+    expect(img).toContain('height:auto')
+    expect(img).toContain('display:block')
+    expect(img).toContain('margin:0')
+  })
+
+  it('滚动容器上不加 border-radius / 内边距（会被滚动视口裁掉）', () => {
+    const html = render(`:::hscroll{scroll="true" radius="12px"}\n${THREE}\n:::`)
+    const scroller = /<section data-swx-body="1"[^>]*style="([^"]*)"/.exec(html)?.[1] ?? ''
+    expect(scroller).toContain('overflow-x:auto')
+    expect(scroller).not.toContain('border-radius')
+    expect(scroller).not.toContain('padding')
+    // 圆角只出现在图片上
+    expect(html).toContain('border-radius:12px')
+  })
+
+  it('提示文案默认显示、可以自定义、可以关掉', () => {
+    expect(render(`:::hscroll{scroll="true"}\n${THREE}\n:::`)).toContain('左右滑动查看')
+    expect(render(`:::hscroll{scroll="true" hint="← 拖动 →"}\n${THREE}\n:::`)).toContain('← 拖动 →')
+    expect(render(`:::hscroll{scroll="true" hint="false"}\n${THREE}\n:::`)).not.toContain('左右滑动查看')
+  })
+
+  it('遮挡渐变：用负 margin 的兄弟层实现，不用 position', () => {
+    const html = render(`:::hscroll{scroll="true"}\n${THREE}\n:::`)
+    expect(html).toContain('linear-gradient(to right')
+    expect(html).toContain('margin-left:-28px')
+    expect(html).not.toContain('position')
+    expect(render(`:::hscroll{scroll="true" fade="false"}\n${THREE}\n:::`)).not.toContain('linear-gradient')
+  })
+
+  it('edge 能贴到容器边缘；不给就是普通流式', () => {
+    const plain = firstOpenTag(render(`:::hscroll{scroll="true"}\n${THREE}\n:::`, '24px 28px'))
+    expect(plain).not.toContain('margin-left:-')
+    const edge = firstOpenTag(render(`:::hscroll{scroll="true" edge="true"}\n${THREE}\n:::`, '24px 28px'))
+    expect(edge).toContain('margin-left:-28px')
+    expect(edge).toContain('align-self:stretch')
+  })
+
+  it('能往返回导为 :::hscroll（正文按 raw 保存）', () => {
+    const html = render(`:::hscroll{scroll="true" item="70"}\n${THREE}\n:::`)
+    expect(html).toContain('data-swx-src=')
+    const back = htmlToMarkdown(html)
+    expect(back.components[0]?.name).toBe('hscroll')
+    expect(back.markdown).toContain(':::hscroll')
+    expect(back.markdown).toContain('https://x/2.jpg')
+  })
+})
+
 describe('版式原语：HTML 往返回导', () => {
   it('split > col 能还原成嵌套的 ::: 指令', () => {
     const html = render('::::split{gap="8px"}\n:::col{span="6"}\n左\n:::\n:::col{span="4"}\n右\n:::\n::::')

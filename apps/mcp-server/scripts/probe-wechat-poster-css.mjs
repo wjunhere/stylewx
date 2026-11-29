@@ -6,22 +6,41 @@
  * 出现 `position` 一律不可用（已知被过滤），所以任何「用绝对定位做版式」的方案都免谈；
  * 但负外边距、层叠顺序这些**没有实测过**的，必须实测。
  *
- * 做法（两段，同一条草稿）：
+ * 做法（三段，同一条草稿）：
  *   A. 逐项声明表：每个声明单独放在一个 `data-probe="k"` 块里，读回后逐属性核对；
  *   B. 真实产物：用新原语渲染一小段海报版面，读回后**按 data-swx 逐个元素对比声明**，
- *      看哪些声明被丢、被改、被裁剪。
+ *      看哪些声明被丢、被改、被裁剪；
+ *   C. 横向画廊：滚动容器 / 超宽 track / 子项定宽、遮挡渐变的负 margin 逐条核对。
  *
  * 运行：STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat-poster-css.mjs
+ * 前置：先跑 `node assets-src/poster-demo.mjs` 生成 `articles/poster-demo/strip-*.png`。
+ *      为什么不用外链占位图：实测 `relocate:false` 时微信会把外链 `<img>` **整条删掉**，
+ *      于是“图片样式存活”这项就无从核对；改成真上传（本地图 → 素材库 → mmbiz.qpic.cn）
+ *      才是生产里真实走的那条路。
  *
  * 注意：会真实写入一条测试草稿（标题带 [probe] 前缀）到公众号草稿箱。
  */
+import { existsSync, readFileSync } from 'node:fs'
+import { extname, join } from 'node:path'
 import { loadConfigFromEnv, WeChatClient, publishDraft } from '@stylewx/publisher'
 import { renderPreview } from '@stylewx/service'
 import { getPresetTheme } from '@stylewx/theme'
-import { readEnvFile } from '../../../assets-src/paths.mjs'
+import { articlesDir, readEnvFile } from '../../../assets-src/paths.mjs'
 
 // 凭据只从工作区 .env 取（不进仓库）；已有的环境变量优先。
 for (const [k, v] of Object.entries(readEnvFile())) if (!(k in process.env)) process.env[k] = v
+
+/** 画廊配图（demo 脚本生成）：本地路径 → 真上传，避面外链被删。 */
+const IMAGE_DIR = join(articlesDir(), 'poster-demo')
+const GALLERY = [1, 2, 3, 4].map((n) => `poster-demo/strip-${n}.png`)
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' }
+
+function resolveLocalAsset(src) {
+  if (!src.startsWith('poster-demo/')) return undefined
+  const file = join(IMAGE_DIR, src.slice('poster-demo/'.length))
+  if (!existsSync(file)) throw new Error(`缺少 demo 配图 ${file}：先跑 node assets-src/poster-demo.mjs`)
+  return { bytes: readFileSync(file), mimeType: MIME[extname(file).toLowerCase()] ?? 'image/png' }
+}
 
 /** A. 逐项声明表：每项测一个「版式手法」。 */
 const CASES = [
@@ -75,10 +94,22 @@ const CASES = [
   },
   {
     key: 'overflow-x',
-    label: 'overflow-x:auto + 内层 width:1000%（横向画廊）',
-    style: 'overflow-x:auto',
-    expect: { 'overflow-x': 'auto' },
+    label: '滚动容器 overflow-x:auto + overflow-y:hidden',
+    style: 'overflow-x:auto;overflow-y:hidden',
+    expect: { 'overflow-x': 'auto', 'overflow-y': 'hidden' },
     inner: 'width:1000%;display:flex',
+  },
+  {
+    key: 'track',
+    label: '超宽内层 width:500%（横向画廊的 track）',
+    style: 'width:500%;display:flex;align-items:flex-start',
+    expect: { width: '500%', display: 'flex' },
+  },
+  {
+    key: 'cell',
+    label: '子项 width:20% + flex:none（滚动时不被项缩）',
+    style: 'width:20%;flex:none;box-sizing:border-box;padding-right:12px',
+    expect: { width: '20%', flex: 'none', 'padding-right': '12px' },
   },
   {
     key: 'clip',
@@ -116,6 +147,12 @@ const POSTER_MARKDOWN = `:::bleed{edge="24"}
 右栏 4，压过来 16px
 :::
 ::::
+:::hscroll{scroll="true" item="64" space="12" fade-color="#17181a"}
+![一](poster-demo/strip-1.png)
+![二](poster-demo/strip-2.png)
+![三](poster-demo/strip-3.png)
+![四](poster-demo/strip-4.png)
+:::
 `
 
 function escapeHtml(text) {
@@ -189,8 +226,9 @@ async function main() {
     `</section>`
 
   const title = `[probe] 版式原语 CSS 存活实测 ${new Date().toISOString().slice(0, 16)}`
-  const result = await publishDraft(client, { title, content, relocate: false })
+  const result = await publishDraft(client, { title, content, resolveLocal: resolveLocalAsset })
   console.log('[probe] 草稿已写入，media_id =', result.media_id)
+  console.log(`[probe] 已搬运图片 ${result.uploadedImages.length} 张（失败 ${result.failedImages?.length ?? 0}）`)
   if (result.failedImages?.length) console.log('[probe] 未搬运的图片：', result.failedImages.length)
 
   const draft = await draftGet(client, config, result.media_id)
@@ -254,6 +292,30 @@ async function main() {
       }
       if (added.length) console.log(`       （微信新增：${added.join(', ')}）`)
     })
+  }
+
+  console.log('[C] 横向画廊：滚动容器 / 超宽 track / 子项定宽 逐条核对：')
+  // hscroll 是 POSTER_MARKDOWN 里最后一个组件，所以从它的标记切片到正文末尾就行。
+  const hscrollAt = stored.indexOf('data-swx="hscroll"')
+  const strip = hscrollAt === -1 ? '' : stored.slice(hscrollAt).replace(/\s+/g, '')
+  if (!strip) {
+    console.log('  ❌ 取回正文里找不到 :::hscroll 产物')
+  } else {
+    const targets = [
+      ['overflow-x:auto', '滚动容器能滚'],
+      ['overflow-y:hidden', '不拉出竖向滚动'],
+      ['width:256%', '超宽 track（4 张 × 64%）'],
+      ['width:25%', '子项定宽（100 / 4）'],
+      ['flex:none', '子项不被项缩'],
+      ['padding-right:12px', '项间距'],
+      ['margin-left:-28px', '右侧遮挡渐变用负 margin 压上去'],
+      ['height:auto', '图片不被拉长'],
+    ]
+    for (const [needle, label] of targets) {
+      console.log(`  ${strip.includes(needle) ? '✅' : '❌'} ${label}（${needle}）`)
+    }
+    console.log(`  ${/position:/.test(strip) ? '❌ 出现了 position' : '✅ position 0 次'}`)
+    console.log(`  （img 数量 ${(strip.match(/<img/g) ?? []).length}，期望 4）`)
   }
 
   const positionCount = (stored.match(/position\s*:/g) ?? []).length

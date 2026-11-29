@@ -50,3 +50,22 @@
 ::::
 
 参数全表见 `list_components`，取舍与微信实测结论见 `docs/design/poster-layout.md §35`。
+
+## 横向画廊（`:::hscroll`）
+
+一排图能左右滑，纯 CSS（`overflow-x` + 超宽内层 + 子项定宽）。**必须写 `scroll` 才开**：
+不写 / 只有一张图 / 正文里没图 → 退化成纵向图片流，不会出滚动条。
+
+```
+:::hscroll{scroll="true" item="64" space="12" hint="左右滑动查看" radius="10px"}
+![一](https://example.com/1.jpg)
+![二](https://example.com/2.jpg)
+![三](https://example.com/3.jpg)
+![四](https://example.com/4.jpg)
+:::
+```
+
+- `item`：每项占容器宽度的百分比（默认 78；张数多少都不用改常量）；
+- `fade` / `fade-color`：右边缘遮挡渐变（渐变到当前背景色，深色块里必须传 `fade-color`）；
+- `edge`：贴到容器边缘（同 `:::bleed`）；
+- 真机读者端的手感**未验**（§35.6）：草稿 API 只能证明属性存活，本地只能证明「能滚、不塔行、不变形」。

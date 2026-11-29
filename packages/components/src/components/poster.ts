@@ -1,12 +1,13 @@
 /**
- * 版式原语：bleed / screen / overlap / split / col（docs/DESIGN.md §35）。
+ * 版式原语：bleed / screen / overlap / split / col / hscroll（docs/DESIGN.md §35）。
  *
  * 为什么需要它们：既有 26 个组件全是「文字流里的块」——每个都自带左右内边距与上下外边距，
- * 于是整篇永远是「一列带留白的段落」。海报式版面要的不是新字体，而是三件确定性的手法：
+ * 于是整篇永远是「一列带留白的段落」。海报式版面要的不是新字体，而是四件确定性的手法：
  *
  * ① 去掉容器的左右内边距 + 内部 `width:100%` → 横向铺满（`bleed`）；
  * ② **负外边距** → 纵向叠压、块压块（`overlap`）；
- * ③ `flex` + 逐列权重 → 左右拼贴（`split` + `col`）。
+ * ③ `flex` + 逐列权重 → 左右拼贴（`split` + `col`）；
+ * ④ `overflow-x` + 绕宽内层 + 子项定宽 → 一排图可横滑（`hscroll`）。
  *
  * 一律不用 `position`：微信草稿 API 实测会把它整条过滤（见 `theme/src/css-whitelist.ts` 的 BANNED）。
  * 这是**实测结论**，不是保守估计：`apps/mcp-server/scripts/probe-wechat-poster-css.mjs` 逐属性核对过。
@@ -15,10 +16,11 @@
  * 所以色块里的 Markdown 正文不会继承色块的字色。`screen` 因此在渲染后统一改写正文的字色
  * （嵌套组件子树跳过，它们自带配色）—— 否则深色块里的正文必然是一片糊。
  */
-import { boolProp, css, escapeHtml, numProp, prop } from '../style.js'
+import { boolProp, css, escapeAttr, escapeHtml, numProp, prop } from '../style.js'
 import type { StyleMap } from '../style.js'
-import { contrastText, darken } from '../color.js'
+import { alpha, contrastText, darken } from '../color.js'
 import { resolveTone } from '../palette.js'
+import { parseImages } from './media.js'
 import { unified } from 'unified'
 import rehypeParse from 'rehype-parse'
 import rehypeStringify from 'rehype-stringify'
@@ -516,10 +518,142 @@ function renderCol(node: ComponentNode, ctx: RenderContext): string {
   )
 }
 
+// ---------------------------------------------------------------- hscroll
+
+/**
+ * 横向画廊：外层 `overflow-x:auto` + 内层超宽 track + 子项定宽 —— 纯 CSS，无 JS。
+ *
+ * 为什么必须是这个形状（三篇参考文章里真实在用的做法）：`overflow-x` 只负责「能滚」，
+ * 真正让图横向排开的是**内层有一个确定的超宽宽度**。内层若是 auto（shrink-to-fit），
+ * 子项的百分比宽度就没有解析基准，会塔成一行甚至塔没。所以：track 宽 `张数 × item%`，
+ * 子项宽 `100/张数%` —— 两者相乘正好是 `item%`，张数变化时不用改任何常量。
+ *
+ * 退化（三条都退）：没写 `scroll` / 只有一张图 / 正文里没图片。
+ * 横向滑动是**显式声明**的，与其它原语「不给参数就是普通流式」是同一条规矩。
+ *
+ * 未知边界：真机读者端能不能滑、手感如何，本仓库验不了（见 §35.6）。
+ */
+function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
+  const p = node.props
+  const palette = ctx.palette
+  const images = parseImages(node.body)
+  const edge = bleedInset(prop(p, 'edge'), palette)
+  const bottom = prop(p, 'gap', palette.blockGap)
+  const radius = prop(p, 'radius', palette.radiusSm)
+  const space = Math.max(0, pxOf(prop(p, 'space', '10')) ?? 10)
+  const item = Math.min(100, Math.max(20, pxOf(prop(p, 'item', '78')) ?? 78))
+  // 只有一张图时不开启横向：滚不动的滚动容器除了多一条滚动条什么也不给。
+  const scroll = boolProp(p, 'scroll', false) && images.length > 1
+
+  const rootStyle = css({
+    // 在 flex 父级（:::screen / :::split）里也要吃满宽度：stretch 会覆盖父级的 align-items。
+    // 普通块流里它被忽略，auto 宽度靠负 margin 自己算出出血量。
+    'align-self': 'stretch',
+    margin: `0 0 ${bottom}`,
+    'margin-left': edge !== 0 ? `-${edge}px` : undefined,
+    'margin-right': edge !== 0 ? `-${edge}px` : undefined,
+  })
+
+  // 图片自身：定死宽高行为，别被父级 flex / 主题 img 规则拉长压扁。
+  const imgStyle = css({
+    width: '100%',
+    height: 'auto',
+    display: 'block',
+    margin: '0',
+    // 主题可能给 `img{}` 加描边（例如 bauhaus 的 3px 黑框）：内容盒下 width:100%
+    // 会把图撑出个 6px，塔进项间距里。
+    'box-sizing': 'border-box',
+    'border-radius': radius === '0' ? undefined : radius,
+  })
+  const img = (src: string, alt: string): string =>
+    `<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" style="${imgStyle}"/>`
+
+  // 没图：把正文当普通 Markdown 渲染（写错、或者想在这块里放别的组件）。
+  if (images.length === 0) {
+    return `<section style="${rootStyle}">${layoutBody(node, ctx, { flush: true })}</section>`
+  }
+
+  // 退化：纵向图片流（一张一张铺满宽度）。
+  if (!scroll) {
+    const items = images
+      .map(
+        (image, index) =>
+          `<section style="${css({ margin: index === images.length - 1 ? '0' : `0 0 ${bottom}` })}">` +
+          `${img(image.src, image.alt)}</section>`,
+      )
+      .join('')
+    return `<section style="${rootStyle}"><section data-swx-body="1"${ctx.slot('body')}>${items}</section></section>`
+  }
+
+  // 横向画廊
+  const trackWidth = Math.round(images.length * item * 100) / 100
+  const itemWidth = Math.round((100 / images.length) * 1000) / 1000
+  const items = images
+    .map(
+      (image) =>
+        `<section style="${css({
+          width: `${itemWidth}%`,
+          flex: 'none',
+          'box-sizing': 'border-box',
+          'padding-right': space !== 0 ? `${space}px` : undefined,
+        })}">${img(image.src, image.alt)}</section>`,
+    )
+    .join('')
+
+  // 滚烂容器上**不要**加 border-radius / background-clip / padding：
+  // 三者都会跟着内容一起被滚动视口裁掉，第一张与最后一张贴边的样子不对称（§35.6）。
+  const scroller =
+    `<section data-swx-body="1"${ctx.slot('body')} style="${css({
+      flex: 1,
+      'min-width': 0,
+      'overflow-x': 'auto',
+      'overflow-y': 'hidden',
+    })}">` +
+    `<section style="${css({ width: `${trackWidth}%`, display: 'flex', 'align-items': 'flex-start' })}">${items}</section>` +
+    `</section>`
+
+  const fadeRaw = prop(p, 'fade', 'true').trim().toLowerCase()
+  const fadeWidth =
+    fadeRaw === 'false' || fadeRaw === 'none' || fadeRaw === '0'
+      ? 0
+      : fadeRaw === 'true'
+        ? 28
+        : Math.min(80, Math.max(8, Math.abs(pxOf(fadeRaw) ?? 0)))
+  const fadeColor = prop(p, 'fade-color', '#ffffff')
+  // 右侧遮挡渐变：它是 scroller 的**兄弟**，用负 margin-left 压上去（后被画的上层），
+  // 所以不需要 position。代价：颜色得由调用方给对（深色块里要传 fade-color）。
+  const fade =
+    fadeWidth > 0
+      ? `<section style="${css({
+          width: `${fadeWidth}px`,
+          flex: 'none',
+          'margin-left': `-${fadeWidth}px`,
+          'background-image': `linear-gradient(to right, ${alpha(fadeColor, 0)}, ${fadeColor})`,
+        })}"></section>`
+      : ''
+
+  const hintRaw = prop(p, 'hint', '左右滑动查看').trim()
+  const hintText = hintRaw === '' || hintRaw.toLowerCase() === 'true' ? '左右滑动查看' : hintRaw
+  const showHint = !['false', 'none', 'off', '0'].includes(hintText.toLowerCase())
+  const hint = showHint
+    ? `<section${ctx.slot('hint')} style="${css({
+        'font-size': '12px',
+        color: prop(p, 'hint-color', palette.weak),
+        'text-align': 'center',
+        'line-height': '1.6',
+        'margin-top': '8px',
+      })}">${escapeHtml(hintText)}</section>`
+    : ''
+
+  const row = `<section style="${css({ display: 'flex', 'align-items': 'flex-start' })}">${scroller}${fade}</section>`
+  return `<section style="${rootStyle}">${row}${hint}</section>`
+}
+
 export const posterComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {
   bleed: renderBleed,
   screen: renderScreen,
   overlap: renderOverlap,
   split: renderSplit,
   col: renderCol,
+  hscroll: renderHscroll,
 }

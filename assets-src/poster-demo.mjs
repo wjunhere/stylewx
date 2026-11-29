@@ -24,6 +24,8 @@ import { articlesDir, outDir, readEnvFile } from './paths.mjs'
 for (const [k, v] of Object.entries(readEnvFile())) if (!(k in process.env)) process.env[k] = v
 
 const THEME = process.argv[2] ?? 'bauhaus'
+/** 视口宽：375px（iPhone SE / 8 这一档，主流里最窄的一档）。 */
+const VIEWPORT_WIDTH = 375
 const ARTICLES = articlesDir()
 const IMAGE_DIR = join(ARTICLES, 'poster-demo')
 const OUT = outDir('poster-demo')
@@ -130,6 +132,28 @@ function portraitArt(width, height) {
   }
 }
 
+/** 横向画廊的四张图：同一构图、不同色相，滑动时能一眼看出「在动」。 */
+function stripArt(width, height, hue) {
+  const accent = HUE_ACCENTS[hue]
+  return (x, y) => {
+    let color = mix([16, 18, 22], [46, 48, 54], y / height)
+    const band = Math.floor((x / width) * 3)
+    if (y > height * 0.62 && y < height * 0.93 && band % 3 === hue % 3) color = accent
+    const dx = x / width - 0.28
+    const dy = y / height - 0.34
+    if (Math.sqrt(dx * dx + dy * dy) < 0.19) color = mix(color, [245, 242, 236], 0.9)
+    if (Math.abs(y - height * 0.55) < 1.4) color = mix(color, [255, 255, 255], 0.35)
+    return color
+  }
+}
+
+const HUE_ACCENTS = [
+  [211, 47, 47],
+  [28, 120, 189],
+  [214, 158, 46],
+  [58, 148, 110],
+]
+
 /** 细节纹理：深色细格，用来做拼贴的第二格。 */
 function textureArt(width, height) {
   const base = [22, 23, 26]
@@ -150,6 +174,12 @@ function writeImages() {
     ['hero.png', 1200, 900, heroArt],
     ['portrait.png', 900, 1100, portraitArt],
     ['texture.png', 900, 900, textureArt],
+    ...HUE_ACCENTS.map((_accent, index) => [
+      `strip-${index + 1}.png`,
+      720,
+      900,
+      (width, height) => stripArt(width, height, index),
+    ]),
   ]
   for (const [name, width, height, art] of images) {
     const path = join(IMAGE_DIR, name)
@@ -186,7 +216,7 @@ async function main() {
 
   const browser = await chromium.launch()
   try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 })
+    const page = await browser.newPage({ viewport: { width: VIEWPORT_WIDTH, height: 844 }, deviceScaleFactor: 2 })
     await page.goto(pathToFileURL(htmlPath).href, { waitUntil: 'load' })
     await page.waitForTimeout(300)
 
@@ -212,9 +242,36 @@ async function main() {
       const screens = [...document.querySelectorAll('[data-swx="screen"]')].map(rect)
       const splits = [...document.querySelectorAll('[data-swx="split"]')].map(rect)
       const cols = [...document.querySelectorAll('[data-swx="col"]')].map(rect)
-      // 横向溢出：找出所有超出视口右侧的元素（负外边距一旦用错，这兒会先报警）
+      const hscrolls = [...document.querySelectorAll('[data-swx="hscroll"]')].map((el) => {
+        const scroller = el.querySelector('section')?.querySelector('section')
+        if (!scroller) return null
+        const track = scroller.querySelector('section')
+        const items = [...(track?.children ?? [])]
+        const images = [...scroller.querySelectorAll('img')]
+        return {
+          clientWidth: Math.round(scroller.clientWidth),
+          scrollWidth: Math.round(scroller.scrollWidth),
+          maxScroll: Math.round(scroller.scrollWidth - scroller.clientWidth),
+          itemCount: items.length,
+          // 不溢出成两行：所有子项的 top 应该一样
+          rows: new Set(items.map((item) => Math.round(item.getBoundingClientRect().top))).size,
+          // 不变形：渲染宽高比与原始宽高比的偏差（1 = 完全不变）
+          ratios: images.map((img) =>
+            Number(((img.getBoundingClientRect().width / img.getBoundingClientRect().height) / (img.naturalWidth / img.naturalHeight)).toFixed(3)),
+          ),
+        }
+      })
+      // 横向溢出：找出超出视口右侧的元素（负外边距 / 宽度写错时会先报）。
+      // 滚动容器内部的元素天然在视口外，那是滚动内容，不是溢出。
+      const inScroller = (el) => {
+        for (let node = el.parentElement; node; node = node.parentElement) {
+          const overflowX = getComputedStyle(node).overflowX
+          if (overflowX === 'auto' || overflowX === 'scroll') return true
+        }
+        return false
+      }
       const overflowing = [...document.querySelectorAll('body *')]
-        .filter((el) => el.getBoundingClientRect().right > vw + 0.5)
+        .filter((el) => !inScroller(el) && el.getBoundingClientRect().right > vw + 0.5)
         .slice(0, 5)
         .map((el) => `${el.tagName.toLowerCase()}${el.dataset.swx ? `[${el.dataset.swx}]` : ''} right=${Math.round(el.getBoundingClientRect().right)}`)
       return {
@@ -226,11 +283,12 @@ async function main() {
         screens,
         splits,
         cols,
+        hscrolls,
         overflowing,
       }
     })
 
-    console.log('\n── 版面实测（390px 视口）──')
+    console.log(`\n── 版面实测（${VIEWPORT_WIDTH}px 视口）──`)
     console.log(`视口 ${measurements.vw}px，文档 scrollWidth ${measurements.scrollWidth}px，初始 scrollY ${measurements.scrollY}`)
     measurements.bleeds.forEach((b, i) => console.log(`bleed#${i + 1}: left=${b.left} right=${b.right} width=${b.width}`))
     measurements.overlaps.forEach((o, i) =>
@@ -241,6 +299,16 @@ async function main() {
     measurements.screens.forEach((s, i) => console.log(`screen#${i + 1}: left=${s.left} right=${s.right} height=${s.bottom - s.top}`))
     measurements.splits.forEach((s, i) => console.log(`split#${i + 1}: left=${s.left} width=${s.width}`))
     measurements.cols.forEach((c, i) => console.log(`col#${i + 1}: left=${c.left} width=${c.width}`))
+    measurements.hscrolls.forEach((h, i) => {
+      if (!h) {
+        console.log(`hscroll#${i + 1}: 找不到滚动容器`)
+        return
+      }
+      console.log(
+        `hscroll#${i + 1}: ${h.itemCount} 项，可视宽 ${h.clientWidth}px，可滚宽 ${h.scrollWidth}px` +
+          `（最大滑 ${h.maxScroll}px），子项占 ${h.rows} 行，宽高比偏差 ${h.ratios.join(' / ')}`,
+      )
+    })
     if (measurements.overflowing.length) {
       console.log(`横向溢出（>${measurements.vw}px）：`)
       for (const item of measurements.overflowing) console.log('  -', item)
@@ -262,6 +330,31 @@ async function main() {
     const shot = join(OUT, 'poster-demo.png')
     await page.screenshot({ path: shot, fullPage: true })
     console.log('\n✓ 整页截图', shot)
+
+    // 横向画廊：拖到最右再截一张，证明它真的在滚（不是只把 CSS 写上去了）。
+    // 真机手势与惯性滑动本仓库验不了（§35.6），这里只能验「可滚、不卡在 0、不变形、不塔行」。
+    const hscroll = await page.$('[data-swx="hscroll"]')
+    if (hscroll) {
+      const before = join(OUT, 'hscroll-start.png')
+      await hscroll.screenshot({ path: before })
+      const scrolled = await page.evaluate(() => {
+        const root = document.querySelector('[data-swx="hscroll"]')
+        const scroller = root?.querySelector('section')?.querySelector('section')
+        if (!scroller) return null
+        scroller.scrollLeft = scroller.scrollWidth
+        return { scrollLeft: Math.round(scroller.scrollLeft), max: Math.round(scroller.scrollWidth - scroller.clientWidth) }
+      })
+      const after = join(OUT, 'hscroll-scrolled.png')
+      await hscroll.screenshot({ path: after })
+      console.log(`→ 滚动实测：scrollLeft 设为最大后 = ${scrolled?.scrollLeft}px（最大 ${scrolled?.max}px）`)
+      console.log('  截图', before, '/', after)
+      // 归零，否则后面的逐屏截图会停在滑完的状态（整页图已在前一步拍完，不受影响）。
+      await page.evaluate(() => {
+        const root = document.querySelector('[data-swx="hscroll"]')
+        const scroller = root?.querySelector('section')?.querySelector('section')
+        if (scroller) scroller.scrollLeft = 0
+      })
+    }
 
     // 逐屏截图：一屏一张，方便逐屏判断
     const blocks = await page.$$('[data-swx="screen"], [data-swx="bleed"], [data-swx="split"]')

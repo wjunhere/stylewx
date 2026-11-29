@@ -53,7 +53,8 @@
 | `<script>` / `<style>` / `<iframe>` / `<details>` | 被剥离 | `<details>` 只剩 `<summary>`，所以点击展开只能用 SVG + SMIL |
 | `position` / `filter` | 被过滤 | 组件不使用；布局一律用 `flex` + `gap` |
 | `flex` / `gap` / `background-image`（渐变）/ `box-shadow` / `transform` / `transition` | 保留 | 灰度属性，校验器会给出 warning，但实测可用 |
-| 负 `margin`（出血/叠压）/ `z-index` / `flex` 权重 / `min-height` / `overflow-x` | 保留 | 逐属性实测（`probe-wechat-poster-css.mjs`）：兜值原样保留；`z-index` 对普通块需配 `transform:translateZ(0)` 才生效。见 [§35](./design/poster-layout.md) |
+| 负 `margin`（出血/叠压）/ `z-index` / `flex` 权重 / `min-height` / `overflow-x` / 超宽内层宽度 | 保留 | 逐属性实测（`probe-wechat-poster-css.mjs`）：兜值、百分比宽度、`flex:none` 均原样保留；`z-index` 对普通块需配 `transform:translateZ(0)` 才生效。见 [§35](./design/poster-layout.md) |
+| 外链 `<img>`（且未上传素材库） | **被整条删除** | 同一内容只把图换成本地图上传，读回后 `img` 从 0 张变 4 张。正文图片必须走 `publish_draft` 的 relocate（本地/外链 → 素材库 → `mmbiz.qpic.cn`） |
 | `<img>` / SVG `<image>` 外链 | 会被拦截 | `publish_draft` 会自动下载并上传到素材库，替换为 `mmbiz.qpic.cn` 链接（含 SVG `<image>`） |
 
 因此本组件库的交互全部是**声明式 SVG + SMIL**，不含任何 JavaScript。
@@ -71,6 +72,7 @@
 | --- | --- |
 | `:::image` | 单图 + 图注条，支持圆角、阴影、点击跳转 |
 | `:::gallery` | 2~4 列多图网格 |
+| `:::hscroll` | **版式原语**：横向画廊，一排图可左右滑（写 `scroll` 才开；否则退化为纵向图片流）。见 [§35.6](./design/poster-layout.md) |
 | `:::image-card` | 图文卡片（左图右文 / 上图下文） |
 | `:::carousel` | 自动轮播（SVG + SMIL，无需点击） |
 | `:::video` | 视频占位块：标出「此处该有视频」，真视频在编辑器里人工插入（微信正文禁 API 写视频） |

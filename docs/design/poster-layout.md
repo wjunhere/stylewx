@@ -2,7 +2,7 @@
 
 上层：[设计说明索引](../DESIGN.md)。组件**语法与清单**见 [`COMPONENTS.md`](../COMPONENTS.md)。
 
-## 35. 版式原语（`:::bleed` / `:::screen` / `:::overlap` / `:::split` + `:::col`）
+## 35. 版式原语（`:::bleed` / `:::screen` / `:::overlap` / `:::split` + `:::col` / `:::hscroll`）
 
 ### 35.1 要解决的问题
 
@@ -22,9 +22,10 @@
 - 上下两块能互相压住，中间**没有白缝**；
 - 一整屏只有一个底色，标题、正文、嵌套组件都在这一屏里；
 - 左右两栏能按比例分开，允许一栏压到另一栏上；
+- 一排图能左右滑；而滑不动的场合（只有一张图）不会留下一条空滚动条；
 - 以上全部不依赖 `position`，且正文仍是真文本。
 
-### 35.3 四个原语
+### 35.3 原语清单
 
 | 原语 | 作用 | 关键参数 |
 |---|---|---|
@@ -32,6 +33,7 @@
 | `:::screen` | 全幅色块屏：整屏一色块，上下可出血，内部可嵌套任意组件 | `variant`、`tone`/`bg`/`fg`、`pad`、`min-height`、`valign`、`eyebrow`/`title`/`subtitle` |
 | `:::overlap` | 纵向叠压：负 `margin-top` + `z`，把本块压住上一块 | `pull`（`auto` = 一个块间距）、`z`、`bg`、`pad` |
 | `:::split` + `:::col` | 左右拼贴：容器排成一行，列用 `span` 定权重、`pull` 允许压过去 | `gap`、`align`、`span`、`pull`、`z`、`bg`/`fg` |
+| `:::hscroll` | 横向画廊：一排图可左右滑（纯 CSS），显式 `scroll` 才开启 | `scroll`、`item`、`space`、`hint`、`fade`、`edge` |
 
 两条通用规则，四个原语共享：
 
@@ -56,13 +58,22 @@
 | `flex:6 1 0%` / `min-width:0` | ✅ 保留 |
 | `min-height` + `display:flex` + `justify-content:center` | ✅ 保留 |
 | `background-image:linear-gradient(…)` | ✅ 保留 |
-| `overflow-x:auto` / `overflow:hidden` / `border-radius` | ✅ 保留 |
+| `overflow-x:auto` + `overflow-y:hidden` | ✅ 保留 |
+| 超宽 track `width:500%` / 子项 `width:20%` + `flex:none` | ✅ 保留 |
+| 项间距用的 `padding-right` | ✅ 保留 |
+| `overflow:hidden` / `border-radius` | ✅ 保留（但不能写在滚动容器上，见 §35.6） |
 | `transform:scale(0.95)` | ✅ 保留 |
 | `box-sizing:border-box` + `padding` | ✅ 保留 |
 | `position:relative`（对照组） | ❌ **整条删除**（`top:-10px` 反而留着，但无 `position` 时无效） |
 
-B 段真实产物：`bleed` / `screen` / `overlap` / `split` / `col` 的**全部行内声明逐条保留**，
-取回正文里 `position` 出现 0 次。
+B 段真实产物：`bleed` / `screen` / `overlap` / `split` / `col` / `hscroll` 的**全部行内声明逐条保留**，
+取回正文里 `position` 出现 0 次。C 段单独核对横向画廊：滚动容器 / 超宽 track / 子项定宽 /
+项间距 / 遮挡渐变的负 margin / 图片 `height:auto` 逐条存活，图片 4 张全在，`position` 0 次。
+
+一条副产品结论（本来没打算测）：`relocate:false` 时**外链 `<img>` 会被微信整条删掉** ——
+同一份内容、只把图片换成本地图再上传，读回后 `img` 从 0 张变 4 张。
+所以正文图片必须走「上传到素材库 → `mmbiz.qpic.cn`」这条道，这也是 `publish_draft` 默认 relocate 的理由。
+探针因此改成用 demo 配图真上传（前置：先跑 `assets-src/poster-demo.mjs`）。
 
 → 结论：**不用改白名单**；海报式版面用「负外边距 + `transform` 建层叠上下文 + flex 权重」就能做，
 不需要绝对定位。参考的三篇公众号文章里 `position:absolute` 出现 0 次，也印证了同一点。
@@ -94,7 +105,39 @@ B 段真实产物：`bleed` / `screen` / `overlap` / `split` / `col` 的**全部
   `:::bleed{edge="28"}`；
 - 微信读者端外层还有它自己的留白，那部分**不由 CSS 控制**，我们只能贴到自己的边。
 
-### 35.6 与既有排版的关系（margin 折叠）
+### 35.6 横向画廊（`:::hscroll`）
+
+一排图能左右滑。用的是参考文章里真实在用的写法：**外层 `overflow-x:auto` + 内层超宽 track + 子项定宽**，
+纯 CSS、无 JS（微信正文里也写不了 JS）。
+
+为什么必须是这个形状：`overflow-x` 只负责「能滚」，真正让图横排的是**内层有一个确定的超宽宽度**。
+内层若是 `auto`（shrink-to-fit），子项的百分比宽度就没有解析基准。所以三层各管一件事：
+
+| 层 | 写法 | 约束 |
+|---|---|---|
+| 滚动容器 | `overflow-x:auto` + `overflow-y:hidden` | **不加** `border-radius` / `background-clip` / 内边距：它们会跟着内容被滚动视口裁掉 |
+| track | `width: 张数 × item%` | 张数变了不用改任何常量 |
+| 子项 | `width: 100/张数%` + `flex:none` | 两者相乘正好是 `item%`；`flex:none` 保证不被项缩压扁 |
+
+参数：`scroll`（显式开启横向）、`item`（每项占容器宽度的百分比，默认 78）、
+`space`（项间距，用子项右内边距实现，不用 `flex gap`）、`hint` / `hint-color`（滑动提示文案）、
+`fade` / `fade-color`（右侧遮挡渐变）、`edge`（出血，同 `:::bleed`）、`radius`（图片圆角）、
+`gap`（容器下外边距）。
+
+**退化（三条都退）**：没写 `scroll` / 只有一张图 / 正文里没图片 → 普通纵向图片流，不输出 `overflow-x`。
+横向滑动是**显式声明**的，与其它几条原语「不给参数就是普通流式」是同一条规矩。
+
+**图片不变形**：每项 `display:block` + `width:100%` + `height:auto` + `margin:0`。
+最后一条是必要的：主题 `img{}` 的外边距与描边会被 juice 内联到图上，不写 `margin:0` 就会在项里多出 40px。
+
+**遮挡渐变不需要 position**：它是滚动容器的兄弟节点，用负 `margin-left` 压上去（后被画的上层）。
+代价：`fade-color` 必须与真正的背景一致（深色块里要传），否则会看到一块错色的渐变。
+
+**真机未验（明确边界）**：读者端能不能滑、滑动手感与惯性如何，本仓库链路验不了 ——
+草稿 API 只证明属性存活，本地 Chromium 只证明「能滚、不塔行、不变形」。
+需要人拿草稿箱在手机上过一眼。`hint` 之所以存在，就是因为「能滑」这件事在静态图上完全看不出来。
+
+### 35.7 与既有排版的关系（margin 折叠）
 
 `bleed` 默认 `padding:0`、没有边框，因此子块的下外边距会**穿过容器**与下方折叠 ——
 这一条让「容器 margin + 子块 margin」不会叠成双倍缝。但一旦设了 `radius` / `frame`
@@ -104,23 +147,28 @@ B 段真实产物：`bleed` / `screen` / `overlap` / `split` / `col` 的**全部
 连图之间的白缝则用 `:::overlap{pull="auto"}`：`auto` = 一个块间距（`spacing.block`），
 正好抵掉上一块的下外边距。这是「无缝」的显式表达，而不是把默认行为改得含糊。
 
-### 35.7 验证方式
+### 35.8 验证方式
 
 ```bash
-pnpm --filter @stylewx/components test                 # 28 条原语单测（默认退化 / 参数生效 / 无 position）
+pnpm --filter @stylewx/components test                 # 39 条原语单测（默认退化 / 参数生效 / 无 position）
+STYLEWX_WORKSPACE=B:/stylewx-workspace node assets-src/poster-demo.mjs   # 先跑：生成 demo 配图 + 渲染 + 截图
 STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat-poster-css.mjs   # 微信实测
-STYLEWX_WORKSPACE=B:/stylewx-workspace node assets-src/poster-demo.mjs                             # demo 渲染 + 截图 + 量版面
 ```
 
 `poster-demo.mjs` 会打印实测版面（不是「看起来对」）：`bleed` 的左右坐标、
-`overlap` 与上一块的重叠像素、两屏之间有没有缝、文档 `scrollWidth` 是否超过 390px、
-重叠块上沿的命中测试属于谁（层叠顺序）。
+`overlap` 与上一块的重叠像素、两屏之间有没有缝、文档 `scrollWidth` 是否超过视口宽（375px）、
+重叠块上沿的命中测试属于谁（层叠顺序）；横向画廊则打印
+**可视宽 / 可滚宽 / 最大滑动量 / 子项占几行 / 图片宽高比偏差**，并把 `scrollLeft` 设到最大后再截一张
+（`hscroll-scrolled.png`）—— 这张图是「它真的会滚」的唯一本地证据。
 
-### 35.8 还差什么
+> 真机（微信读者端）的手感不在这条验证链路里，见 §35.6 末尾。
 
-- **横向画廊**：参考文章用 `overflow-x:auto` + 内层 `width:1000%` + 子项 `width:10%` 做整屏可横滑的图组。
-  实测这三条属性都保留（`overflow-x` 在 A 段逐项验过），但读者端能不能滑、滑动手感如何
-  只能真机确认 —— 没做，是因为无法用本仓库的链路验证「滑得动」。
+### 35.9 还差什么
+
+- **横向画廊的真机手感**：排版与属性存活已验（§35.6），但「读者会不会发现这排能滑」「惯性滑动顺不顺」
+  只能真机看。现在的补偿是静态提示文案 + 右侧遮挡渐变，这是排版能做的全部。
+- **首尾吸附**：`scroll-snap` 在 BANNED 里（实测不可靠），所以滑到哪算哪，没有「一张一张对齐」。
+- **多行折行**：`hscroll` 永远一行；想折成两层就写两个 `:::hscroll`（或直接用 `:::gallery`）。
 - **固定构图**：`screen{min-height}` + `valign` 只做得到「这一屏至少多高、内容居中」；
   真正的「一屏占满整屏高度」需要 `100vh` 一类视口单位，微信正文里不可靠。
 - **贴边图注蒙层**：把图注压在图上的做法需要绝对定位或 SVG 叠层，前者被过滤，后者只能在 SVG 里做（已有 `:::cover`）。
