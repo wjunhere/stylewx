@@ -68,7 +68,7 @@
 
 B 段真实产物：`bleed` / `screen` / `overlap` / `split` / `col` / `hscroll` 的**全部行内声明逐条保留**，
 取回正文里 `position` 出现 0 次。C 段单独核对横向画廊：滚动容器 / 超宽 track / 子项定宽 /
-项间距 / 遮挡渐变的负 margin / 图片 `height:auto` 逐条存活，图片 4 张全在，`position` 0 次。
+项间距 / 遮挡渐变的负 margin / 图片 `height:auto` / `box-sizing:border-box` 逐条存活，图片 4 张全在，`position` 0 次。
 
 一条副产品结论（本来没打算测）：`relocate:false` 时**外链 `<img>` 会被微信整条删掉** ——
 同一份内容、只把图片换成本地图再上传，读回后 `img` 从 0 张变 4 张。

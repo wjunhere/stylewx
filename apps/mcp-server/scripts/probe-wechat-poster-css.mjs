@@ -310,6 +310,7 @@ async function main() {
       ['padding-right:12px', '项间距'],
       ['margin-left:-28px', '右侧遮挡渐变用负 margin 压上去'],
       ['height:auto', '图片不被拉长'],
+      ['box-sizing:border-box', '图片不被主题描边撑宽'],
     ]
     for (const [needle, label] of targets) {
       console.log(`  ${strip.includes(needle) ? '✅' : '❌'} ${label}（${needle}）`)
