@@ -525,7 +525,7 @@ function renderCol(node: ComponentNode, ctx: RenderContext): string {
  *
  * 为什么必须是这个形状（三篇参考文章里真实在用的做法）：`overflow-x` 只负责「能滚」，
  * 真正让图横向排开的是**内层有一个确定的超宽宽度**。内层若是 auto（shrink-to-fit），
- * 子项的百分比宽度就没有解析基准，会塔成一行甚至塔没。所以：track 宽 `张数 × item%`，
+ * 子项的百分比宽度就没有解析基准，会挤成一行甚至挤没。所以：track 宽 `张数 × item%`，
  * 子项宽 `100/张数%` —— 两者相乘正好是 `item%`，张数变化时不用改任何常量。
  *
  * 退化（三条都退）：没写 `scroll` / 只有一张图 / 正文里没图片。
@@ -561,7 +561,7 @@ function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
     display: 'block',
     margin: '0',
     // 主题可能给 `img{}` 加描边（例如 bauhaus 的 3px 黑框）：内容盒下 width:100%
-    // 会把图撑出个 6px，塔进项间距里。
+    // 会把图撑出个 6px，挤进项间距里。
     'box-sizing': 'border-box',
     'border-radius': radius === '0' ? undefined : radius,
   })

@@ -242,8 +242,7 @@ async function main() {
       const screens = [...document.querySelectorAll('[data-swx="screen"]')].map(rect)
       const splits = [...document.querySelectorAll('[data-swx="split"]')].map(rect)
       const cols = [...document.querySelectorAll('[data-swx="col"]')].map(rect)
-      const hscrolls = [...document.querySelectorAll('[data-swx="hscroll"]')].map((el) => {
-        const scroller = el.querySelector('section')?.querySelector('section')
+      const hscrolls = [...document.querySelectorAll('[data-swx="hscroll"]')].map((el) => {        const scroller = el.querySelector('section')?.querySelector('section')
         if (!scroller) return null
         const track = scroller.querySelector('section')
         const items = [...(track?.children ?? [])]
@@ -332,7 +331,7 @@ async function main() {
     console.log('\n✓ 整页截图', shot)
 
     // 横向画廊：拖到最右再截一张，证明它真的在滚（不是只把 CSS 写上去了）。
-    // 真机手势与惯性滑动本仓库验不了（§35.6），这里只能验「可滚、不卡在 0、不变形、不塔行」。
+    // 真机手势与惯性滑动本仓库验不了（§35.6），这里只能验「可滚、不卡在 0、不变形、不挤成两行」。
     const hscroll = await page.$('[data-swx="hscroll"]')
     if (hscroll) {
       const before = join(OUT, 'hscroll-start.png')
