@@ -17,3 +17,7 @@
 轨道带 `max-width:N% !important` —— 读者端给 section 压的 `max-width:100%` 会把超宽宽度夹回去，
 第一版（flex 轨道、无 max-width）真机就是不滑；同时 core 改为保留内联 `!important`（默认会被无声抹掉）。
 同时修掉 `:::image` / `:::gallery` / `:::image-card` 在「主题给图片加描边」时宽出正文 6px 的问题（补 `box-sizing:border-box`）。
+
+另：一屏高度 `fill`（`min-height:100vh` + `100dvh`）与 `aspect`（用比例算高度）；
+`edge` 出血量加 `MAX_SAFE_BLEED = 30` 上限，超出时 clamp 并报诊断；
+`overlap` 的 `transform` 改为在 `pull` 生效时就输出（否则会被上一屏的图片盖住）。

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { renderDocument, renderNodes } from './render.js'
+import { MAX_SAFE_BLEED } from './components/poster.js'
 import { buildPalette } from './palette.js'
 import { htmlToMarkdown } from './reverse.js'
 import type { ComponentNode, RenderContext } from './types.js'
@@ -153,14 +154,16 @@ describe('overlap：纵向叠压', () => {
     expect(firstOpenTag(render(':::overlap{overlap="-24px"}\nx\n:::'))).toContain('margin:-24px 0 0')
   })
 
-  it('z 会带出 z-index，并补 transform 建层叠上下文（普通块流里 z-index 本来无效）', () => {
-    const root = firstOpenTag(render(':::overlap{pull="20" z="3"}\nx\n:::'))
-    expect(root).toContain('z-index:3')
-    expect(root).toContain('transform:translateZ(0)')
+  it('z 只输出 z-index；pull 生效时同时 lift（transform）——否则会被上一块里的图片盖住', () => {
+    const pulled = firstOpenTag(render(':::overlap{pull="20" z="3"}\nx\n:::'))
+    expect(pulled).toContain('z-index:3')
+    expect(pulled).toContain('transform:translateZ(0)')
+    // 只给 pull、不给 z 也要 lift：图片会盖住后一块的背景（§35.13）
+    expect(firstOpenTag(render(':::overlap{pull="20"}\nx\n:::'))).toContain('transform:translateZ(0)')
   })
 
-  it('不给 z 时不做多余的 transform（transform 属 GRAY 档）', () => {
-    expect(render(':::overlap{pull="20"}\nx\n:::')).not.toContain('transform')
+  it('pull=0 且不给 z 时不做多余的 transform（transform 属 GRAY 档）', () => {
+    expect(render(':::overlap\nx\n:::')).not.toContain('transform')
   })
 })
 
@@ -220,11 +223,11 @@ describe('split / col：两栏拼贴', () => {
     expect(html).toContain('flex:4 1 0%')
   })
 
-  it('col 的 pull 让后一列向左压进前一列，z 决定谁在上面', () => {
+  it('col 的 pull 让后一列向左压进前一列；z 只输出 z-index（col 本来就是 flex 子项，无需 hack）', () => {
     const html = render('::::split\n:::col{span="7"}\n左\n:::\n:::col{span="3" pull="20" z="2"}\n右\n:::\n::::')
     expect(html).toContain('margin-left:-20px')
     expect(html).toContain('z-index:2')
-    expect(html).toContain('transform:translateZ(0)')
+    expect(html).not.toContain('translateZ')
   })
 
   it('col 单独出现时就是普通块（flex 声明对非 flex 项无效），不吞内容', () => {
@@ -362,6 +365,56 @@ describe('hscroll：横向画廊', () => {
     expect(back.components[0]?.name).toBe('hscroll')
     expect(back.markdown).toContain(':::hscroll')
     expect(back.markdown).toContain('https://x/2.jpg')
+  })
+})
+
+describe('一屏高度与出血边界', () => {
+  it('fill 输出 100vh + 100dvh（不支持的 WebView 丢掉后一条，回落 vh）', () => {
+    const html = render(':::screen{fill="screen"}\n正文\n:::')
+    expect(html).toContain('min-height:100vh;min-height:100dvh')
+  })
+
+  it('fill="svh" 输出 100svh；fill 与 min-height 同时给时 fill 生效', () => {
+    expect(render(':::screen{fill="svh"}\n正文\n:::')).toContain('min-height:100svh')
+    const both = render(':::screen{fill min-height="300px"}\n正文\n:::')
+    // 两条都在，但 fill 在后面（后者胜）
+    expect(both.indexOf('min-height:300px')).toBeLessThan(both.indexOf('min-height:100vh'))
+  })
+
+  it('不给 fill 时不输出 vh / dvh（默认行为不变）', () => {
+    const html = render(':::screen{min-height="420px"}\n正文\n:::')
+    expect(html).toContain('min-height:420px')
+    expect(html).not.toContain('100vh')
+    expect(html).not.toContain('100dvh')
+  })
+
+  it('bleed 也支持 fill（整幅图屏能撑出可一屏的高度）', () => {
+    expect(render(':::bleed{fill}\n正文\n:::')).toContain('min-height:100vh;min-height:100dvh')
+  })
+
+  it('aspect 用比例算高度（能否替代固定高度见 §35.11）', () => {
+    expect(render(':::screen{aspect="9/16"}\n正文\n:::')).toContain('aspect-ratio:9/16')
+  })
+
+  it('出血超过安全上限时 clamp 到 30px 并报诊断（不留能写坏页面却没提示的参数）', () => {
+    const ctx = makeCtx('24px 28px')
+    const html = renderDocument(':::bleed{edge="120"}\n正文\n:::', ctx)
+    expect(html).toContain('margin-left:-30px')
+    expect(html).toContain('margin-right:-30px')
+    const warnings = ctx.diagnostics.filter((d) => d.component === 'bleed')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.message).toContain('超过安全上限 30px')
+  })
+
+  it('上限内的出血不告警，输出原值', () => {
+    const ctx = makeCtx('24px 28px')
+    const html = renderDocument(':::bleed{edge="28"}\n正文\n:::', ctx)
+    expect(html).toContain('margin-left:-28px')
+    expect(ctx.diagnostics).toHaveLength(0)
+  })
+
+  it('上限常量对外可读（测试与文档同一份事实）', () => {
+    expect(MAX_SAFE_BLEED).toBe(30)
   })
 })
 

@@ -63,6 +63,20 @@ function horizontalPadding(shorthand: string | undefined): number | undefined {
 }
 
 /**
+ * 出血量的安全上限（px）。
+ *
+ * 负外边距只能贴到**我们自己容器**的边：出血量一旦超过正文容器的左右内边距，
+ * 内容就开始溢出文章容器 —— 读者端表现是「页面能左右晃 / 右侧被裁」。
+ * 36 套主题的 `pagePadding` 实测只有 `16px`–`30px` 这几档（最大 30），所以 30 是「有用且不浪费」的上限：
+ * 再大也没有哪一套主题需要它，却只会多一分溢出风险。
+ *
+ * **两点必须分清**（§35.12）：
+ * ① 本地上限 = 当前容器的内边距（超过就溢出本页，可测）；
+ * ② 读者端能不能容忍超出容器（微信 chrome 可能再吸一部分）—— **未定论**，靠 probe 的阶梯条标定（§35.14）。
+ */
+export const MAX_SAFE_BLEED = 30
+
+/**
  * `edge` 参数 → 左右出血量（px）。
  *
  * - 缺省 / `false` / `0`：不出血，行为与普通流式块一致（这是默认值，破坏面为零）。
@@ -70,15 +84,49 @@ function horizontalPadding(shorthand: string | undefined): number | undefined {
  * - 数字（`28` / `28px`）：显式指定。用 `:::canvas` 接管了页边距时主题的 pagePadding
  *   不在根节点上，自动值取不到，必须显式给。
  *
- * 只能贴到**我们自己的容器**的边。微信读者端外层还有它自己的留白，那部分改不动。
+ * 超过 `MAX_SAFE_BLEED` 一律 clamp 并报诊断 —— 不留「能写坏页面却没提示」的参数。
+ * 只能贴到**我们自己的容器**的边；读者端外层还有它自己的留白，那部分改不动。
  */
-function bleedInset(raw: string | undefined, palette: ComponentPalette): number {
+function bleedInset(
+  raw: string | undefined,
+  palette: ComponentPalette,
+  ctx?: RenderContext,
+  component = 'bleed',
+): number {
   if (!raw) return 0
   const v = raw.trim().toLowerCase()
   if (v === 'false' || v === 'none' || v === '0') return 0
-  if (v === 'true' || v === 'auto') return horizontalPadding(palette.pagePadding) ?? 0
-  const n = pxOf(v)
-  return n === undefined ? 0 : Math.abs(n)
+  const resolved =
+    v === 'true' || v === 'auto'
+      ? (horizontalPadding(palette.pagePadding) ?? 0)
+      : Math.abs(pxOf(v) ?? 0)
+  if (resolved > MAX_SAFE_BLEED) {
+    ctx?.diagnostics.push({
+      level: 'warning',
+      component,
+      message: `出血量 ${resolved}px 超过安全上限 ${MAX_SAFE_BLEED}px，已收敛到 ${MAX_SAFE_BLEED}px。出血只能贴到正文容器的边；再往外推会让读者端页面能左右晃（上限的真机标定见 docs/design/poster-layout.md §35.12）。`,
+    })
+    return MAX_SAFE_BLEED
+  }
+  return resolved
+}
+
+/**
+ * `fill` 参数 → 「一屏高度」的声明串（空串 = 不输出）。
+ *
+ * - `fill` / `fill="screen"`：`min-height:100vh` + `min-height:100dvh`。
+ *   先 vh 后 dvh：不支持 dvh 的 WebView 会丢掉后一条非法声明、回落到 vh，不需要写两套模板。
+ * - `fill="svh"`：`min-height:100svh`（视口被浏览器 chrome 挤压时的「小」高度）。
+ * - 其它 / 缺省：不输出。
+ *
+ * **误差来源（真机未验，§35.11）**：`vh` 指的是**布局视口**。微信阅读页里它可能包含顶部导航/状态栏，
+ * 于是「100vh」比读者实际看到的那一屏高。高多少只能真机量。
+ */
+function fillDeclarations(raw: string | undefined): string {
+  const v = (raw ?? '').trim().toLowerCase()
+  if (!v || v === 'false' || v === 'none' || v === '0') return ''
+  if (v === 'svh') return 'min-height:100svh'
+  return 'min-height:100vh;min-height:100dvh'
 }
 
 /**
@@ -235,7 +283,7 @@ function flushImages(html: string): string {
 function renderBleed(node: ComponentNode, ctx: RenderContext): string {
   const p = node.props
   const palette = ctx.palette
-  const inset = bleedInset(prop(p, 'edge'), palette)
+  const inset = bleedInset(prop(p, 'edge'), palette, ctx, 'bleed')
   const pad = prop(p, 'pad', '0')
   const gap = prop(p, 'gap', palette.blockGap)
   const radius = prop(p, 'radius', '0')
@@ -246,6 +294,8 @@ function renderBleed(node: ComponentNode, ctx: RenderContext): string {
   // `trim` 就在正文容器上补一个反向外边距把它抵掉。
   const trim = boolProp(p, 'trim', clip || frame)
   const flush = boolProp(p, 'flush', true)
+  // 一屏高度：`fill` 与 `min-height` 同时给时，`fill` 生效（它后输出）。
+  const fill = fillDeclarations(prop(p, 'fill'))
 
   const outer = css({
     margin: `0 0 ${gap}`,
@@ -261,7 +311,7 @@ function renderBleed(node: ComponentNode, ctx: RenderContext): string {
   })
 
   return (
-    `<section style="${outer}">` +
+    `<section style="${outer}${fill ? `;${fill}` : ''}">` +
     layoutBody(node, ctx, { style: { 'margin-bottom': trim ? `-${palette.blockGap}` : undefined }, flush }) +
     `</section>`
   )
@@ -280,11 +330,13 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
   const palette = ctx.palette
   const tone = resolveTone(prop(p, 'tone', 'primary'), palette)
   const variant = prop(p, 'variant', 'solid')
-  const inset = bleedInset(prop(p, 'edge'), palette)
+  const inset = bleedInset(prop(p, 'edge'), palette, ctx, 'screen')
   const pad = prop(p, 'pad', '44px 26px')
   const gap = prop(p, 'gap', palette.blockGap)
   const radius = prop(p, 'radius', '0')
   const minHeight = prop(p, 'min-height')
+  const fill = fillDeclarations(prop(p, 'fill'))
+  const aspect = prop(p, 'aspect')
   const align = prop(p, 'align', 'left')
   const valign = prop(p, 'valign', 'center')
   const bg = prop(p, 'bg')
@@ -367,6 +419,8 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
     'max-width': bleedMaxWidth(inset),
     padding: pad,
     'min-height': minHeight || undefined,
+    // 比例可以代替高度：`aspect="9/16"` 让色块跟着宽度算高（是否被读者端保留见 §35.11）。
+    'aspect-ratio': aspect || undefined,
     'background-color': backgroundColor,
     'background-image': backgroundImage,
     border: variant === 'outline' ? `1px solid ${tone.base}` : undefined,
@@ -375,7 +429,7 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
     color,
   })
 
-  return `<section style="${outer}">${eyebrowHtml}${titleHtml}${subtitleHtml}${bodyHtml}</section>`
+  return `<section style="${outer}${fill ? `;${fill}` : ''}">${eyebrowHtml}${titleHtml}${subtitleHtml}${bodyHtml}</section>`
 }
 
 // ---------------------------------------------------------------- overlap
@@ -399,10 +453,15 @@ function renderOverlap(node: ComponentNode, ctx: RenderContext): string {
 
   const outer = css({
     margin: `${pull !== 0 ? `-${pull}px` : '0'} 0 ${gap}`,
+    // 两个不同的东西，不要搞混（§35.13）：
+    // ① `z-index` 只对「定位元素」与「flex / grid 子项」生效，普通块流里**完全不顶用**
+    //   （本地实测：A(z=3, DOM 在前) 仍被 B(z=1, DOM 在后) 盖住）。
+    // ② 真正让「后一块压住前一块里的图片」的是 `transform`：图片是**替换元素**，
+    //   即使 `display:block`，它的绘制阶段也晚于后面那个块的**背景** ——
+    //   所以一个普通的白底卡片压到图上会被图盖住（本地命中测试当场变红）。
+    //   `transform` 把本块提升为层叠上下文，绘制阶段跳到所有流内内容之后，就能压住图。
     'z-index': z || undefined,
-    // z-index 对「非定位、非 flex 项」的块是无效的。`transform` 会创建层叠上下文，
-    // 才让这只手在普通块流里真正生效（transform 属 GRAY 档，实测保留）。
-    transform: z ? 'translateZ(0)' : undefined,
+    transform: pull !== 0 || z ? 'translateZ(0)' : undefined,
     'background-color': bg || undefined,
     color: fg || undefined,
     padding: pad || undefined,
@@ -440,7 +499,7 @@ function renderSplit(node: ComponentNode, ctx: RenderContext): string {
   const align = prop(p, 'align', 'stretch')
   const wrap = boolProp(p, 'wrap', false)
   const column = prop(p, 'dir', 'row') === 'column'
-  const inset = bleedInset(prop(p, 'edge'), palette)
+  const inset = bleedInset(prop(p, 'edge'), palette, ctx, 'split')
 
   const alignItems =
     align === 'center'
@@ -497,9 +556,8 @@ function renderCol(node: ComponentNode, ctx: RenderContext): string {
     'min-width': 0,
     'box-sizing': 'border-box',
     'margin-left': pull !== 0 ? `-${pull}px` : undefined,
-    // 与 overlap 同理：普通块流里 z-index 无效，transform 建层叠上下文后才生效。
+    // col 是 flex 子项（在 :::split 里），z-index 本来就生效；不需要 transform。
     'z-index': z || undefined,
-    transform: z && !valign ? 'translateZ(0)' : undefined,
     padding: pad || undefined,
     'background-color': bg || undefined,
     color: fg || undefined,
