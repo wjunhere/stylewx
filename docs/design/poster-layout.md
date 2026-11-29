@@ -59,7 +59,8 @@
 | `min-height` + `display:flex` + `justify-content:center` | ✅ 保留 |
 | `background-image:linear-gradient(…)` | ✅ 保留 |
 | `overflow-x:auto` + `overflow-y:hidden` | ✅ 保留 |
-| 超宽 track `width:500%` / 子项 `width:20%` + `flex:none` | ✅ 保留 |
+| 超宽 track `overflow:hidden` + `width:500%` + **`max-width:500% !important`** | ✅ 保留（`!important` 也在） |
+| 子项 `display:inline-block` + `vertical-align:middle` + `width:20%` | ✅ 保留 |
 | 项间距用的 `padding-right` | ✅ 保留 |
 | `overflow:hidden` / `border-radius` | ✅ 保留（但不能写在滚动容器上，见 §35.6） |
 | `transform:scale(0.95)` | ✅ 保留 |
@@ -67,8 +68,9 @@
 | `position:relative`（对照组） | ❌ **整条删除**（`top:-10px` 反而留着，但无 `position` 时无效） |
 
 B 段真实产物：`bleed` / `screen` / `overlap` / `split` / `col` / `hscroll` 的**全部行内声明逐条保留**，
-取回正文里 `position` 出现 0 次。C 段单独核对横向画廊：滚动容器 / 超宽 track / 子项定宽 /
-项间距 / 遮挡渐变的负 margin / 图片 `height:auto` / `box-sizing:border-box` 逐条存活，图片 4 张全在，`position` 0 次。
+取回正文里 `position` 出现 0 次。C 段单独核对横向画廊：滚动容器 `inline-block` / 轨道 `overflow:hidden` + `width` + `max-width !important` /
+子项 `inline-block` + 定宽 / 项间距 / 图片 `height:auto` + `box-sizing` 逐条存活，图片 4 张全在，
+并且**反面断言**：画廊里没有 `display:flex` / `flex:none` / `flex:1` / `position`（v1 的死因，见 §35.10）。
 
 一条副产品结论（本来没打算测）：`relocate:false` 时**外链 `<img>` 会被微信整条删掉** ——
 同一份内容、只把图片换成本地图再上传，读回后 `img` 从 0 张变 4 张。
@@ -107,35 +109,27 @@ B 段真实产物：`bleed` / `screen` / `overlap` / `split` / `col` / `hscroll`
 
 ### 35.6 横向画廊（`:::hscroll`）
 
-一排图能左右滑。用的是参考文章里真实在用的写法：**外层 `overflow-x:auto` + 内层超宽 track + 子项定宽**，
-纯 CSS、无 JS（微信正文里也写不了 JS）。
+一排图能左右滑。三层结构**逐字对照一篇真机确认可滑的已发布文章**（周末剧场 NO.91），纯 CSS、无 JS。
 
-为什么必须是这个形状：`overflow-x` 只负责「能滚」，真正让图横排的是**内层有一个确定的超宽宽度**。
-内层若是 `auto`（shrink-to-fit），子项的百分比宽度就没有解析基准。所以三层各管一件事：
-
-| 层 | 写法 | 约束 |
+| 层 | 写法 | 不能改的理由 |
 |---|---|---|
-| 滚动容器 | `overflow-x:auto` + `overflow-y:hidden` | **不加** `border-radius` / `background-clip` / 内边距：它们会跟着内容被滚动视口裁掉 |
-| track | `width: 张数 × item%` | 张数变了不用改任何常量 |
-| 子项 | `width: 100/张数%` + `flex:none` | 两者相乘正好是 `item%`；`flex:none` 保证不被项缩压扁 |
+| 滚动容器 | `display:inline-block` + `width:100%` + `vertical-align:top` + `overflow-x:auto` + `box-sizing:border-box` | **不加** `border-radius` / `background-clip` / 内边距：会跟着内容被滚动视口裁掉 |
+| track | `overflow:hidden` + `width:张数 × item%` + **`max-width:同一个值 !important`** + `box-sizing:border-box` | 读者端给 section 压了 `max-width:100%`，会把 `width:256%` 夹回 100% → 夹了就没东西可滚（v1 真机滑不动的头号嫌疑，§35.10） |
+| 子项 | `display:inline-block` + `vertical-align:middle` + `width:100/张数%` + `box-sizing:border-box` | 不用 flex 轨道 / `flex:none` 子项（v1 就没滑）；宽度**向下取整**，保证 N 项加起来 ≤ 100%，否则亚像素舍入会把最后一项挤出轨道被裁掉 |
 
 参数：`scroll`（显式开启横向）、`item`（每项占容器宽度的百分比，默认 78）、
-`space`（项间距，用子项右内边距实现，不用 `flex gap`）、`hint` / `hint-color`（滑动提示文案）、
-`fade` / `fade-color`（右侧遮挡渐变）、`edge`（出血，同 `:::bleed`）、`radius`（图片圆角）、
-`gap`（容器下外边距）。
+`space`（项间距，用子项右内边距实现，不用 `gap`）、`hint` / `hint-color`（滑动提示文案）、
+`edge`（出血，同 `:::bleed`）、`radius`（图片圆角）、`gap`（容器下外边距）。
 
 **退化（三条都退）**：没写 `scroll` / 只有一张图 / 正文里没图片 → 普通纵向图片流，不输出 `overflow-x`。
 横向滑动是**显式声明**的，与其它几条原语「不给参数就是普通流式」是同一条规矩。
 
-**图片不变形**：每项 `display:block` + `width:100%` + `height:auto` + `margin:0`。
-最后一条是必要的：主题 `img{}` 的外边距与描边会被 juice 内联到图上，不写 `margin:0` 就会在项里多出 40px。
+**图片不变形**：每项 `display:block` + `width:100%` + `height:auto` + `margin:0` + `box-sizing:border-box`。
+后两条是必要的：主题 `img{}` 的外边距与描边会被 juice 内联到图上，不写就会在项里多出 40px / 宽出 6px。
 
-**遮挡渐变不需要 position**：它是滚动容器的兄弟节点，用负 `margin-left` 压上去（后被画的上层）。
-代价：`fade-color` 必须与真正的背景一致（深色块里要传），否则会看到一块错色的渐变。
-
-**真机未验（明确边界）**：读者端能不能滑、滑动手感与惯性如何，本仓库链路验不了 ——
-草稿 API 只证明属性存活，本地 Chromium 只证明「能滚、不挤成两行、不变形」。
-需要人拿草稿箱在手机上过一眼。`hint` 之所以存在，就是因为「能滑」这件事在静态图上完全看不出来。
+**真机未验（硬边界）**：本仓库验不了读者端手感。本地 Chromium 只证明「能滚、不挤成两行、不变形」，
+草稿 API 只证明「属性存活」—— 而 v1 恰好两项全绿、**真机就是不滑**（§35.10）。
+所以现在的立论只是「与一篇真机可滑的文章同构」，不是「已验证」；发布后必须由人拿手机预览确认。
 
 ### 35.7 与既有排版的关系（margin 折叠）
 
@@ -150,9 +144,9 @@ B 段真实产物：`bleed` / `screen` / `overlap` / `split` / `col` / `hscroll`
 ### 35.8 验证方式
 
 ```bash
-pnpm --filter @stylewx/components test                 # 39 条原语单测（默认退化 / 参数生效 / 无 position）
+pnpm --filter @stylewx/components test                 # 42 条原语单测（默认退化 / 参数生效 / 无 flex 轨道 / 有 max-width 覆盖 / 无 position）
 STYLEWX_WORKSPACE=B:/stylewx-workspace node assets-src/poster-demo.mjs   # 先跑：生成 demo 配图 + 渲染 + 截图
-STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat-poster-css.mjs   # 微信实测
+STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat-poster-css.mjs   # 微信实测（写草稿）
 ```
 
 `poster-demo.mjs` 会打印实测版面（不是「看起来对」）：`bleed` 的左右坐标、
@@ -161,12 +155,11 @@ STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat
 **可视宽 / 可滚宽 / 最大滑动量 / 子项占几行 / 图片宽高比偏差**，并把 `scrollLeft` 设到最大后再截一张
 （`hscroll-scrolled.png`）—— 这张图是「它真的会滚」的唯一本地证据。
 
-> 真机（微信读者端）的手感不在这条验证链路里，见 §35.6 末尾。
+> 真机（微信读者端）的手感不在这条验证链路里。**本地能滚 ≠ 真机能滑**，见 §35.10。
 
 ### 35.9 还差什么
 
-- **横向画廊的真机手感**：排版与属性存活已验（§35.6），但「读者会不会发现这排能滑」「惯性滑动顺不顺」
-  只能真机看。现在的补偿是静态提示文案 + 右侧遮挡渐变，这是排版能做的全部。
+- **横向画廊的真机手感**：结构已按真机可滑的文章同构重写（§35.10），但「这一次到底滑不滑」只能由人拿手机预览确认——仓库里没有能替代它的手段。
 - **首尾吸附**：`scroll-snap` 在 BANNED 里（实测不可靠），所以滑到哪算哪，没有「一张一张对齐」。
 - **多行折行**：`hscroll` 永远一行；想折成两层就写两个 `:::hscroll`（或直接用 `:::gallery`）。
 - **固定构图**：`screen{min-height}` + `valign` 只做得到「这一屏至少多高、内容居中」；
@@ -174,3 +167,54 @@ STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat
 - **贴边图注蒙层**：把图注压在图上的做法需要绝对定位或 SVG 叠层，前者被过滤，后者只能在 SVG 里做（已有 `:::cover`）。
 - **三栏以上拼贴**：`split` + `col` 天然支持多列，但没做「第 2 列起去除缝」的自动处理，
   多列时需要逐列给 `pull`。
+
+### 35.10 真机实测记录：v1 滑不动 → v2 同构重写
+
+这一节记的是一次**真实的判断失误**，因为它的教训比结论值钱。
+
+**v1（已废弃）**：`hscroll` 输出的是 `flex:1` 的滚动容器 + `display:flex` 的轨道 + `flex:none` 的子项，
+轨道只有 `width:N%`。当时的验收是：草稿 API 回读属性全在、本地 Chromium 375px 实测可滚 585px。
+**两项都绿**。但主人拿手机打开草稿时，最后四张图**滑不动**。
+
+**对照证据**（重抓了一篇真机确认可滑的已发布文章，周末剧场 NO.91 的横滑段落）：
+
+| | 那篇文章（可滑） | 我们的 v1（滑不动） |
+|---|---|---|
+| 滚动容器 | `display:inline-block` + `width:100%` + `vertical-align:top` | `flex:1` + `min-width:0`（flex 子项） |
+| 轨道 | `overflow:hidden` + `width:1000%` + **`max-width:1000% !important`** | `display:flex` + `width:256%`，**没有 max-width** |
+| 子项 | `display:inline-block` + `vertical-align:middle` + `width:10%` | `flex:none` + `width:25%` |
+
+两个候选死因，都无法在仓库里定罪：
+
+1. **读者端给 section 压了 `max-width:100%`**，把 `width:256%` 夹回 100% → 内容不溢出 → 没有可滚的余地。
+   那篇文章偏偏写了 `max-width:1000% !important`，这不是随手写的（现在我们也照写）。
+2. **flex 轨道 + `flex:none` 子项**在微信内核（尤其 Android X5）里不产生溢出宽度。
+
+所以 v2 的做法不是「再改一版试试」，而是**两个都改**：结构逐字对照那篇可滑的文章（inline-block 三层 + `max-width` 覆盖），
+并把右侧遮挡渐变（它需要 flex 行 + 负 margin）**整个拿掉** —— 在求证阶段，任何「只有我们能解释的写法」都是负债。
+
+**顺带修的漄**：`!important` 原本会被内联阶段**无声抹掉**（core 的 juice 选项 `preserveImportant: false`），
+于是就算写了 `max-width:N% !important` 也白写。已改为保留（现有 36 套主题与其它组件都不写 `!important`，对旧产物零影响），
+并加了一条单测守住「画廊轨道必须有 max-width 覆盖」。
+
+**同源的防御**：出血块（`bleed` / `screen` / `split` / `hscroll{edge}`）的宽度是「容器宽 + 两侧出血」，
+同样会被 `max-width:100%` 夹 → 夹了就会整体左移、右侧留白。现在只要 `edge` 生效就补一条
+`max-width:200%`（不加 `!important`：非 `!important` 时行内本来就赢；是 `!important` 时这一条也顶不住，
+得像轨道那样硬顶，但那需要真机证据才值得）。
+
+**明文结论：本地能滚不等于真机能滑。** 草稿 API 只能证明属性存活，Chromium 只能证明布局对；
+读者端是第三个环境，我们没有任何手段在仓库里跑它。所以 `hscroll` 的验收标准只能是：
+结构与该篇可滑文章同构 + 真人拿手机预览确认。在有人确认之前，它就是「**待复验**」。
+
+**哪条草稿对应哪个实现**（草稿箱里按标题分辨）：
+
+| 标题 | 对应 |
+|---|---|
+| `[probe] 版式原语 CSS 存活实测 …` | v1：flex 轨道、无 max-width（**真机不滑**，已废弃） |
+| `[probe] 版式原语 v2（inline-block 画廊）…` | v2：当前实现，稿内首行有红框恒幅说明 |
+
+最新 v2 草稿的 media_id 在交付报告里；`probe-wechat-poster-css.mjs` 每次运行都会写一条新的 v2 稿。
+
+**退路（如果 v2 也滑不动）**：不动产权，降到不承诺滑动的版式 ——（a）一行展示 2 张、其余用 `:::gallery` 折行；
+（b）用 `:::bleed` 一张一张竖排（信息不少，只是要滚页面）；（c）保留 `:::hscroll` 但文档里标「待真机」。
+宁可少一个功能，不留下一个假的功能。

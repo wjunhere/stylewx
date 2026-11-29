@@ -97,19 +97,19 @@ const CASES = [
     label: '滚动容器 overflow-x:auto + overflow-y:hidden',
     style: 'overflow-x:auto;overflow-y:hidden',
     expect: { 'overflow-x': 'auto', 'overflow-y': 'hidden' },
-    inner: 'width:1000%;display:flex',
+    inner: 'width:1000%;display:inline-block',
   },
   {
     key: 'track',
-    label: '超宽内层 width:500%（横向画廊的 track）',
-    style: 'width:500%;display:flex;align-items:flex-start',
-    expect: { width: '500%', display: 'flex' },
+    label: '超宽 track + max-width !important（v2，防读者端夹回 100%）',
+    style: 'overflow:hidden;width:500%;max-width:500% !important;box-sizing:border-box',
+    expect: { overflow: 'hidden', width: '500%', 'max-width': '500% !important' },
   },
   {
     key: 'cell',
-    label: '子项 width:20% + flex:none（滚动时不被项缩）',
-    style: 'width:20%;flex:none;box-sizing:border-box;padding-right:12px',
-    expect: { width: '20%', flex: 'none', 'padding-right': '12px' },
+    label: '子项 inline-block + width:20%（v2）',
+    style: 'display:inline-block;vertical-align:middle;width:20%;box-sizing:border-box;padding-right:12px',
+    expect: { display: 'inline-block', 'vertical-align': 'middle', width: '20%', 'padding-right': '12px' },
   },
   {
     key: 'clip',
@@ -147,7 +147,7 @@ const POSTER_MARKDOWN = `:::bleed{edge="24"}
 右栏 4，压过来 16px
 :::
 ::::
-:::hscroll{scroll="true" item="64" space="12" fade-color="#17181a"}
+:::hscroll{scroll="true" item="64" space="12"}
 ![一](poster-demo/strip-1.png)
 ![二](poster-demo/strip-2.png)
 ![三](poster-demo/strip-3.png)
@@ -219,13 +219,18 @@ async function main() {
   const table = CASES.map(caseHtml).join('\n')
   const content =
     `<section style="padding:16px;font-size:15px;line-height:1.75;color:#333">` +
+    // 首行横幅：这条草稿对应哪个实现，开稿就能看到，不用猜。
+    `<section style="border:2px solid #D32F2F;padding:10px 12px;margin-bottom:16px;font-size:14px;line-height:1.7">` +
+    `<strong>本稿 = :::hscroll v2</strong>（inline-block 轨道 + max-width:N% !important，与真机可滑的已发布文章同构）。` +
+    `v1（flex 轨道、无 max-width）真机不滑，已废弃。结构说明见 docs/design/poster-layout.md §35.10。</section>` +
     `<section style="font-size:17px;font-weight:600;margin-bottom:12px">A. 逐项声明</section>` +
     table +
     `<section style="font-size:17px;font-weight:600;margin:24px 0 12px">B. 真实渲染产物</section>` +
     `<section data-probe="real">${rendered.html}</section>` +
     `</section>`
 
-  const title = `[probe] 版式原语 CSS 存活实测 ${new Date().toISOString().slice(0, 16)}`
+  // 标题带宽标识：草稿箱里一眼能分辨哪条对应哪个实现（v1 = flex 轨道，真机不滑；v2 = inline-block）。
+  const title = `[probe] 版式原语 v2（inline-block 画廊） ${new Date().toISOString().slice(0, 16)}`
   const result = await publishDraft(client, { title, content, resolveLocal: resolveLocalAsset })
   console.log('[probe] 草稿已写入，media_id =', result.media_id)
   console.log(`[probe] 已搬运图片 ${result.uploadedImages.length} 张（失败 ${result.failedImages?.length ?? 0}）`)
@@ -301,21 +306,34 @@ async function main() {
   if (!strip) {
     console.log('  ❌ 取回正文里找不到 :::hscroll 产物')
   } else {
+    // 逐条对 v2 结构（与真机可滑的已发布文章同构）：少了任何一条都是回归。
     const targets = [
       ['overflow-x:auto', '滚动容器能滚'],
+      ['display:inline-block', 'inline-block 布局（不用 flex）'],
+      ['vertical-align:top', '滚动容器 vertical-align'],
       ['overflow-y:hidden', '不拉出竖向滚动'],
+      ['overflow:hidden', '轨道裁切'],
       ['width:256%', '超宽 track（4 张 × 64%）'],
+      ['max-width:256%!important', '轨道抬 max-width（防读者端夹回 100%）'],
       ['width:25%', '子项定宽（100 / 4）'],
-      ['flex:none', '子项不被项缩'],
+      ['vertical-align:middle', '子项对齐'],
       ['padding-right:12px', '项间距'],
-      ['margin-left:-28px', '右侧遮挡渐变用负 margin 压上去'],
       ['height:auto', '图片不被拉长'],
       ['box-sizing:border-box', '图片不被主题描边撑宽'],
     ]
     for (const [needle, label] of targets) {
       console.log(`  ${strip.includes(needle) ? '✅' : '❌'} ${label}（${needle}）`)
     }
-    console.log(`  ${/position:/.test(strip) ? '❌ 出现了 position' : '✅ position 0 次'}`)
+    // 反面断言：v1 的死因就是这两样，它们不该再出现在画廊里。
+    const forbidden = [
+      ['display:flex', 'flex 轨道（v1 死因）'],
+      ['flex:none', 'flex:none 子项（v1 死因）'],
+      ['position:', 'position（读者端会过滤）'],
+      ['flex:1', 'flex:1 滚动容器（v1 死因）'],
+    ]
+    for (const [needle, label] of forbidden) {
+      console.log(`  ${strip.includes(needle) ? '❌ 仍然出现' : '✅ 无'} ${label}（${needle}）`)
+    }
     console.log(`  （img 数量 ${(strip.match(/<img/g) ?? []).length}，期望 4）`)
   }
 

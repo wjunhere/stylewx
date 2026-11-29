@@ -133,6 +133,14 @@ describe('bleed：横向铺满', () => {
   it('不产生任何 position 声明（微信会过滤）', () => {
     expect(render(':::bleed{edge="true" radius="8px" bg="#eee" frame}\nx\n:::')).not.toContain('position')
   })
+
+  it('出血块抬 max-width，防止读者端把它夹回 100% 后整体左移（§35.10）', () => {
+    expect(firstOpenTag(render(':::bleed{edge="true"}\nx\n:::', '24px 28px'))).toContain('max-width:200%')
+    expect(firstOpenTag(render(':::screen{edge="true"}\nx\n:::', '24px 28px'))).toContain('max-width:200%')
+    expect(firstOpenTag(render('::::split{edge="true"}\n:::col\nx\n:::\n::::', '24px 28px'))).toContain('max-width:200%')
+    // 不出血时不写，输出保持原样
+    expect(firstOpenTag(render(':::bleed\nx\n:::', '24px 28px'))).not.toContain('max-width')
+  })
 })
 
 describe('overlap：纵向叠压', () => {
@@ -261,12 +269,46 @@ describe('hscroll：横向画廊', () => {
     expect(html).not.toContain('overflow-x')
   })
 
-  it('scroll 开启：overflow-x 在滚动容器，超宽 track + 子项定宽', () => {
+  it('scroll 开启：v2 结构逐条对得上真机可滑的已发布文章（§35.10）', () => {
     const html = render(`:::hscroll{scroll="true"}\n${THREE}\n:::`)
-    expect(html).toContain('overflow-x:auto')
-    // 3 张 × 78% = 234%，子项 100/3 = 33.333%
-    expect(html).toContain('width:234%')
+    const scroller = /<section data-swx-body="1"[^>]*style="([^"]*)"/.exec(html)?.[1] ?? ''
+    const track = /<section style="([^"]*overflow:hidden[^"]*)"/.exec(html)?.[1] ?? ''
+    // 滚动容器：inline-block + width:100% + vertical-align:top + overflow-x:auto
+    expect(scroller).toContain('display:inline-block')
+    expect(scroller).toContain('width:100%')
+    expect(scroller).toContain('vertical-align:top')
+    expect(scroller).toContain('overflow-x:auto')
+    // 轨道：overflow:hidden + width:N% + max-width:N% !important（3 张 × 78% = 234%）
+    expect(track).toContain('overflow:hidden')
+    expect(track).toContain('width:234%')
+    expect(track).toContain('max-width:234% !important')
+    // 子项：inline-block + 百分比宽度（100 / 3 = 33.333%，向下取整）
     expect(html).toContain('width:33.333%')
+    expect(html).toContain('display:inline-block')
+    expect(html).toContain('vertical-align:middle')
+  })
+
+  it('**不出现 flex 轨道**（v1 用 flex 轨道，真机就是不滑）', () => {
+    const html = render(`:::hscroll{scroll="true"}\n${THREE}\n:::`)
+    expect(html).not.toContain('display:flex')
+    expect(html).not.toContain('flex:1')
+    expect(html).not.toContain('flex:none')
+    expect(html).not.toContain('align-items')
+  })
+
+  it('轨道必须抬 max-width（读者端会把超过 100% 的 width 夹回去）', () => {
+    const html = render(`:::hscroll{scroll="true" item="70"}\n${THREE}\n:::`)
+    expect(html).toContain('max-width:210% !important')
+    expect(html).not.toContain('position')
+  })
+
+  it('张数多时子项宽度向下取整，N 项加起来不超过 100%（不然最后一项会被轨道裁掉）', () => {
+    const seven = Array.from({ length: 7 }, (_, i) => `![${i}](https://x/${i}.jpg)`).join('\n')
+    const html = render(`:::hscroll{scroll="true"}\n${seven}\n:::`)
+    const width = /vertical-align:middle;width:([\d.]+)%/.exec(html)?.[1] ?? '0'
+    expect(Number(width)).toBeLessThanOrEqual(100 / 7)
+    expect(Number(width) * 7).toBeLessThanOrEqual(100)
+    expect(Number(width)).toBeGreaterThan(14) // 不能不取整得太过份
   })
 
   it('item / space 参数生效（张数变了也不用改常量）', () => {
@@ -296,18 +338,11 @@ describe('hscroll：横向画廊', () => {
     expect(html).toContain('border-radius:12px')
   })
 
-  it('提示文案默认显示、可以自定义、可以关掉', () => {
+  it('提示文案默认显示、可以自定义、可以关掉；不再用负 margin 遮罩层（v1 的 flex 行已拆）', () => {
     expect(render(`:::hscroll{scroll="true"}\n${THREE}\n:::`)).toContain('左右滑动查看')
     expect(render(`:::hscroll{scroll="true" hint="← 拖动 →"}\n${THREE}\n:::`)).toContain('← 拖动 →')
     expect(render(`:::hscroll{scroll="true" hint="false"}\n${THREE}\n:::`)).not.toContain('左右滑动查看')
-  })
-
-  it('遮挡渐变：用负 margin 的兄弟层实现，不用 position', () => {
-    const html = render(`:::hscroll{scroll="true"}\n${THREE}\n:::`)
-    expect(html).toContain('linear-gradient(to right')
-    expect(html).toContain('margin-left:-28px')
-    expect(html).not.toContain('position')
-    expect(render(`:::hscroll{scroll="true" fade="false"}\n${THREE}\n:::`)).not.toContain('linear-gradient')
+    expect(render(`:::hscroll{scroll="true"}\n${THREE}\n:::`)).not.toContain('linear-gradient')
   })
 
   it('edge 能贴到容器边缘；不给就是普通流式', () => {
@@ -316,6 +351,8 @@ describe('hscroll：横向画廊', () => {
     const edge = firstOpenTag(render(`:::hscroll{scroll="true" edge="true"}\n${THREE}\n:::`, '24px 28px'))
     expect(edge).toContain('margin-left:-28px')
     expect(edge).toContain('align-self:stretch')
+    // 出血块也要抬 max-width，否则读者端把它夹回 100% → 整体左移、右侧留白
+    expect(edge).toContain('max-width:200%')
   })
 
   it('能往返回导为 :::hscroll（正文按 raw 保存）', () => {

@@ -18,7 +18,7 @@
  */
 import { boolProp, css, escapeAttr, escapeHtml, numProp, prop } from '../style.js'
 import type { StyleMap } from '../style.js'
-import { alpha, contrastText, darken } from '../color.js'
+import { contrastText, darken } from '../color.js'
 import { resolveTone } from '../palette.js'
 import { parseImages } from './media.js'
 import { unified } from 'unified'
@@ -251,6 +251,8 @@ function renderBleed(node: ComponentNode, ctx: RenderContext): string {
     margin: `0 0 ${gap}`,
     'margin-left': inset !== 0 ? `-${inset}px` : undefined,
     'margin-right': inset !== 0 ? `-${inset}px` : undefined,
+    // 出血块的宽度是「容器宽 + 两边出血」，读者端的 max-width:100% 会把它夹回去（§35.10）。
+    'max-width': bleedMaxWidth(inset),
     padding: pad !== '0' ? pad : undefined,
     'background-color': bg || undefined,
     border: frame ? `1px solid ${palette.divider}` : undefined,
@@ -362,6 +364,7 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
     margin: `0 0 ${gap}`,
     'margin-left': inset !== 0 ? `-${inset}px` : undefined,
     'margin-right': inset !== 0 ? `-${inset}px` : undefined,
+    'max-width': bleedMaxWidth(inset),
     padding: pad,
     'min-height': minHeight || undefined,
     'background-color': backgroundColor,
@@ -452,6 +455,7 @@ function renderSplit(node: ComponentNode, ctx: RenderContext): string {
     margin: `0 0 ${gapY}`,
     'margin-left': inset !== 0 ? `-${inset}px` : undefined,
     'margin-right': inset !== 0 ? `-${inset}px` : undefined,
+    'max-width': bleedMaxWidth(inset),
   })
   const inner = css({
     display: 'flex',
@@ -518,20 +522,43 @@ function renderCol(node: ComponentNode, ctx: RenderContext): string {
   )
 }
 
+/**
+ * 微信读者端 `max-width` 夹子的兜底值。
+ *
+ * 读者端会给正文里的 section 压一条 `max-width:100%`（§35.10：横向画廊 v1 真机滑不动就是它）。
+ * 负外边距的出血块一样会被夹：宽度被夹回 100% 再叠上负 margin，就会整体左移、右侧留白。
+ * 200% 足够覆盖「页边距量级」的出血；更宽的出血（超过一倍容器宽）没实测过，不支持。
+ *
+ * 不用 `!important`：若读者端那条是 `!important`，这里本就赢不了（只能用 `!important` 硬顶，
+ * 那是 §35.10 里 track 的做法）；非 `!important` 时行内声明本来就优先，写它就够了。
+ */
+function bleedMaxWidth(inset: number): string | undefined {
+  return inset !== 0 ? '200%' : undefined
+}
+
 // ---------------------------------------------------------------- hscroll
 
 /**
  * 横向画廊：外层 `overflow-x:auto` + 内层超宽 track + 子项定宽 —— 纯 CSS，无 JS。
  *
- * 为什么必须是这个形状（三篇参考文章里真实在用的做法）：`overflow-x` 只负责「能滚」，
- * 真正让图横向排开的是**内层有一个确定的超宽宽度**。内层若是 auto（shrink-to-fit），
- * 子项的百分比宽度就没有解析基准，会挤成一行甚至挤没。所以：track 宽 `张数 × item%`，
- * 子项宽 `100/张数%` —— 两者相乘正好是 `item%`，张数变化时不用改任何常量。
+ * **结构逐字对照一篇真机确认可滑的已发布文章**（§35.10）：
+ *
+ * | 层 | 写法 |
+ * |---|---|
+ * | 滚动容器 | `display:inline-block` + `width:100%` + `vertical-align:top` + `overflow-x:auto` + `box-sizing:border-box` |
+ * | 轨道 | `overflow:hidden` + `width:N%` + **`max-width:N% !important`** + `box-sizing:border-box` |
+ * | 子项 | `display:inline-block` + `vertical-align:middle` + `width:100/张数%` + `box-sizing:border-box` |
+ *
+ * 三处都不能换：
+ * ① 轨道必须自己抬 `max-width` —— 读者端会把 `width:256%` 夹回 100%，夹了就没东西可滚；
+ * ② 不用 flex 轨道、不用 `flex:none` 子项 —— v1 就是这么写的，真机不滑；
+ * ③ 子项宽度用**向下取整**的百分比（`100/7 → 14.285%`），N 项加起来不超过 100%，
+ *    否则亚像素舍入会让最后一项被轨道 `overflow:hidden` 裁掉。
  *
  * 退化（三条都退）：没写 `scroll` / 只有一张图 / 正文里没图片。
  * 横向滑动是**显式声明**的，与其它原语「不给参数就是普通流式」是同一条规矩。
  *
- * 未知边界：真机读者端能不能滑、手感如何，本仓库验不了（见 §35.6）。
+ * 边界：本仓库验不了真机手感（§35.10）。
  */
 function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
   const p = node.props
@@ -552,6 +579,7 @@ function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
     margin: `0 0 ${bottom}`,
     'margin-left': edge !== 0 ? `-${edge}px` : undefined,
     'margin-right': edge !== 0 ? `-${edge}px` : undefined,
+    'max-width': bleedMaxWidth(edge),
   })
 
   // 图片自身：定死宽高行为，别被父级 flex / 主题 img 规则拉长压扁。
@@ -585,15 +613,17 @@ function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
     return `<section style="${rootStyle}"><section data-swx-body="1"${ctx.slot('body')}>${items}</section></section>`
   }
 
-  // 横向画廊
+  // 横向画廊（v2）：结构见函数头注释，与真机可滑的已发布文章逐字一致。
   const trackWidth = Math.round(images.length * item * 100) / 100
-  const itemWidth = Math.round((100 / images.length) * 1000) / 1000
+  // 向下取整：N 项 × width 一定 ≤ 100%，否则亚像素舍入会让最后一项被轨道裁掉。
+  const itemWidth = Math.floor((100 / images.length) * 1000) / 1000
   const items = images
     .map(
       (image) =>
         `<section style="${css({
+          display: 'inline-block',
+          'vertical-align': 'middle',
           width: `${itemWidth}%`,
-          flex: 'none',
           'box-sizing': 'border-box',
           'padding-right': space !== 0 ? `${space}px` : undefined,
         })}">${img(image.src, image.alt)}</section>`,
@@ -604,33 +634,22 @@ function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
   // 三者都会跟着内容一起被滚动视口裁掉，第一张与最后一张贴边的样子不对称（§35.6）。
   const scroller =
     `<section data-swx-body="1"${ctx.slot('body')} style="${css({
-      flex: 1,
-      'min-width': 0,
+      display: 'inline-block',
+      width: '100%',
+      'vertical-align': 'top',
       'overflow-x': 'auto',
       'overflow-y': 'hidden',
+      'box-sizing': 'border-box',
     })}">` +
-    `<section style="${css({ width: `${trackWidth}%`, display: 'flex', 'align-items': 'flex-start' })}">${items}</section>` +
+    `<section style="${css({
+      overflow: 'hidden',
+      width: `${trackWidth}%`,
+      // 关键那一行：读者端给 section 压的 `max-width:100%` 会把 `width:N%` 夹回 100%，
+      // 夹了就没有可滚的余地。参考文章正是靠 `!important` 才绕过去的（§35.10）。
+      'max-width': `${trackWidth}% !important`,
+      'box-sizing': 'border-box',
+    })}">${items}</section>` +
     `</section>`
-
-  const fadeRaw = prop(p, 'fade', 'true').trim().toLowerCase()
-  const fadeWidth =
-    fadeRaw === 'false' || fadeRaw === 'none' || fadeRaw === '0'
-      ? 0
-      : fadeRaw === 'true'
-        ? 28
-        : Math.min(80, Math.max(8, Math.abs(pxOf(fadeRaw) ?? 0)))
-  const fadeColor = prop(p, 'fade-color', '#ffffff')
-  // 右侧遮挡渐变：它是 scroller 的**兄弟**，用负 margin-left 压上去（后被画的上层），
-  // 所以不需要 position。代价：颜色得由调用方给对（深色块里要传 fade-color）。
-  const fade =
-    fadeWidth > 0
-      ? `<section style="${css({
-          width: `${fadeWidth}px`,
-          flex: 'none',
-          'margin-left': `-${fadeWidth}px`,
-          'background-image': `linear-gradient(to right, ${alpha(fadeColor, 0)}, ${fadeColor})`,
-        })}"></section>`
-      : ''
 
   const hintRaw = prop(p, 'hint', '左右滑动查看').trim()
   const hintText = hintRaw === '' || hintRaw.toLowerCase() === 'true' ? '左右滑动查看' : hintRaw
@@ -645,8 +664,7 @@ function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
       })}">${escapeHtml(hintText)}</section>`
     : ''
 
-  const row = `<section style="${css({ display: 'flex', 'align-items': 'flex-start' })}">${scroller}${fade}</section>`
-  return `<section style="${rootStyle}">${row}${hint}</section>`
+  return `<section style="${rootStyle}">${scroller}${hint}</section>`
 }
 
 export const posterComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {

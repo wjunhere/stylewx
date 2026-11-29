@@ -234,7 +234,10 @@ export function isCssPropertyAllowed(property: string): boolean {
 export function findUnsafeCssValue(value: string): string | null {
   const v = value.trim().toLowerCase()
   if (v.includes('!important')) {
-    return '包含 !important，微信编辑器/渲染端行为不稳定，建议移除改用更具体的属性覆盖。'
+    return (
+      '包含 !important，微信对它的保留不稳定，优先改用更具体的属性覆盖。' +
+      '只有实测有据时才用 —— 例：横向画廊轨道必须用 max-width !important 顶掉读者端的 max-width:100%（见 docs/design/poster-layout.md §35.10）。'
+    )
   }
   const urlMatch = value.match(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/)
   if (urlMatch) {

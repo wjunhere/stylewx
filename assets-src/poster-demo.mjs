@@ -242,7 +242,14 @@ async function main() {
       const screens = [...document.querySelectorAll('[data-swx="screen"]')].map(rect)
       const splits = [...document.querySelectorAll('[data-swx="split"]')].map(rect)
       const cols = [...document.querySelectorAll('[data-swx="col"]')].map(rect)
-      const hscrolls = [...document.querySelectorAll('[data-swx="hscroll"]')].map((el) => {        const scroller = el.querySelector('section')?.querySelector('section')
+      // 滚动容器用「计算样式里 overflow-x 是 auto/scroll」来找 —— v1/v2 层级不同，不写死路径。
+      const findScroller = (el) =>
+        [...el.querySelectorAll('section')].find((node) => {
+          const overflowX = getComputedStyle(node).overflowX
+          return overflowX === 'auto' || overflowX === 'scroll'
+        })
+      const hscrolls = [...document.querySelectorAll('[data-swx="hscroll"]')].map((el) => {
+        const scroller = findScroller(el)
         if (!scroller) return null
         const track = scroller.querySelector('section')
         const items = [...(track?.children ?? [])]
@@ -338,7 +345,10 @@ async function main() {
       await hscroll.screenshot({ path: before })
       const scrolled = await page.evaluate(() => {
         const root = document.querySelector('[data-swx="hscroll"]')
-        const scroller = root?.querySelector('section')?.querySelector('section')
+        const scroller = [...root.querySelectorAll('section')].find((node) => {
+          const overflowX = getComputedStyle(node).overflowX
+          return overflowX === 'auto' || overflowX === 'scroll'
+        })
         if (!scroller) return null
         scroller.scrollLeft = scroller.scrollWidth
         return { scrollLeft: Math.round(scroller.scrollLeft), max: Math.round(scroller.scrollWidth - scroller.clientWidth) }
@@ -350,7 +360,10 @@ async function main() {
       // 归零，否则后面的逐屏截图会停在滑完的状态（整页图已在前一步拍完，不受影响）。
       await page.evaluate(() => {
         const root = document.querySelector('[data-swx="hscroll"]')
-        const scroller = root?.querySelector('section')?.querySelector('section')
+        const scroller = [...root.querySelectorAll('section')].find((node) => {
+          const overflowX = getComputedStyle(node).overflowX
+          return overflowX === 'auto' || overflowX === 'scroll'
+        })
         if (scroller) scroller.scrollLeft = 0
       })
     }

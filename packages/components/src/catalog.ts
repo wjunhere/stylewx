@@ -102,13 +102,13 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'radius', type: 'css 长度', description: '图片圆角（不要写在滚动容器上）', default: '主题小圆角' },
       { name: 'hint', type: 'text', description: '滑动提示文案；hint=false 关掉', default: '左右滑动查看' },
       { name: 'hint-color', type: '颜色', description: '提示文案颜色（深色块里要传）', default: '主题弱文本色' },
-      { name: 'fade', type: 'boolean | css 长度', description: '右侧遮挡渐变宽度；false 关掉', default: '28px' },
-      { name: 'fade-color', type: '颜色', description: '渐变渐到的底色（必须与真正的背景一致）', default: '#ffffff' },
       { name: 'edge', type: 'boolean | number', description: '是否左右出血到容器边缘（同 :::bleed）', default: 'false' },
     ],
     notes:
-      '真机读者端的滑动手感**未经仓库链路验证**（见 docs/design/poster-layout.md §35.6）：本组件只保证排版、属性存活与退化行为。' +
-      '滚动容器上刻意不加 border-radius / background-clip / 内边距 —— 它们会跟着内容被滚动视口裁掉。',
+      '结构逐字对照一篇**真机确认可滑**的已发布文章（docs/design/poster-layout.md §35.10）：' +
+      '滚动容器 inline-block + width:100%，轨道 overflow:hidden + width:N% + max-width:N% !important，子项 inline-block + width:100/张数%。' +
+      '轨道上那行 max-width 不能删 —— 读者端会把超过 100% 的 width 夹回去，夹了就没有可滚的余地（v1 就是这样真机不滑的）。' +
+      '本仓库**验不了真机手感**：只保证结构同构、属性存活与退化行为；发布后需真人拿手机预览确认。',
   },
   {
     name: 'image-card',

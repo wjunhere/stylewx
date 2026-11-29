@@ -32,7 +32,11 @@ function juiceOptions(theme: Theme) {
     preserveFontFaces: false,
     preserveKeyFrames: false,
     preservePseudos: false,
-    preserveImportant: false,
+    // 保留组件自带的 `!important`。
+    // 不保留的话它会在内联阶段被无声抹掉 —— `:::hscroll` 轨道的 `max-width:N% !important`
+    // 正是靠它顶掉读者端给 section 压的 `max-width:100%`（§35.10）。
+    // 现有 36 套主题与其它组件都不写 `!important`，所以这个开关对既有输出零影响。
+    preserveImportant: true,
     webResources: {
       links: false,
       scripts: false,
