@@ -10,6 +10,7 @@ import { decorComponents } from './components/decor.js'
 import { interactiveComponents } from './components/interactive.js'
 import { articleComponents } from './components/article.js'
 import { mermaidComponents } from './components/mermaid.js'
+import { posterComponents } from './components/poster.js'
 import { parseComponents } from './parse.js'
 import { escapeAttr } from './style.js'
 import { ALL_SLOT, ROOT_SLOT, applyComponentStyles } from './overrides.js'
@@ -27,6 +28,7 @@ export const COMPONENT_RENDERERS: Record<string, ComponentRenderer> = {
   ...interactiveComponents,
   ...articleComponents,
   ...mermaidComponents,
+  ...posterComponents,
 }
 
 /** 已注册的组件名（不含别名）。 */
@@ -42,6 +44,7 @@ export const COMPONENT_NAMES: string[] = [
   ...Object.keys(interactiveComponents),
   ...Object.keys(articleComponents).filter((n) => n !== 'follow'),
   ...Object.keys(mermaidComponents),
+  ...Object.keys(posterComponents),
 ]
 
 /** 正文按原始文本保存的组件：结构化正文（`- 时间 | 内容`、表格、图片行）从 DOM 还原会失真。 */

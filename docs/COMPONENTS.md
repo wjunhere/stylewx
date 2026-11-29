@@ -53,6 +53,7 @@
 | `<script>` / `<style>` / `<iframe>` / `<details>` | 被剥离 | `<details>` 只剩 `<summary>`，所以点击展开只能用 SVG + SMIL |
 | `position` / `filter` | 被过滤 | 组件不使用；布局一律用 `flex` + `gap` |
 | `flex` / `gap` / `background-image`（渐变）/ `box-shadow` / `transform` / `transition` | 保留 | 灰度属性，校验器会给出 warning，但实测可用 |
+| 负 `margin`（出血/叠压）/ `z-index` / `flex` 权重 / `min-height` / `overflow-x` | 保留 | 逐属性实测（`probe-wechat-poster-css.mjs`）：兜值原样保留；`z-index` 对普通块需配 `transform:translateZ(0)` 才生效。见 [§35](./design/poster-layout.md) |
 | `<img>` / SVG `<image>` 外链 | 会被拦截 | `publish_draft` 会自动下载并上传到素材库，替换为 `mmbiz.qpic.cn` 链接（含 SVG `<image>`） |
 
 因此本组件库的交互全部是**声明式 SVG + SMIL**，不含任何 JavaScript。
@@ -80,6 +81,11 @@
 
 | 组件 | 说明 |
 | --- | --- |
+| `:::bleed` | **版式原语**：全幅块，内部图片铺满，可贴边出血（见 [§35](./design/poster-layout.md)） |
+| `:::screen` | **版式原语**：全幅色块屏，一屏一构图，内部可嵌任意组件 |
+| `:::overlap` | **版式原语**：纵向叠压，把本块向上收进、压住上一块 |
+| `:::split` | **版式原语**：拼贴容器，把直接子块排成一行 |
+| `:::col` | **版式原语**：拼贴里的一列（`span` 定权重，`pull` 可压进前一列） |
 | `:::card` | 卡片容器，可设标题、图标、配色、变体 |
 | `:::timeline` | 时间线，每行写 `时间 \| 内容` |
 | `:::steps` | 步骤条，每行写 `标题 \| 说明`，纵向或横向 |

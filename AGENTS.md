@@ -87,6 +87,7 @@ Publishing 登记、provenance 与回查办法 → 见 `.github/workflows/releas
 | 编辑器界面 / 颜色 / 按钮层级 | `brand-system.md §21` + `pnpm brand:check` |
 | 微信兼容规则（白名单） | `core.md §6`；常量在 `packages/theme/src/css-whitelist.ts` |
 | 富组件 / 自定义组件 / 样式覆盖 | `component-system.md §11、§14–§16`；语法与清单见 `docs/COMPONENTS.md` |
+| 版式原语（铺满 / 叠压 / 色块屏 / 拼贴） | `poster-layout.md §35`；微信端属性实测跑 `apps/mcp-server/scripts/probe-wechat-poster-css.mjs` |
 | MCP 工具 | `README.md`「MCP 工具」+ `apps/mcp-server/src/tools.ts` |
 | 文章主题 | `packages/theme/src/presets.ts`（原创 6 套）、`wemd-presets.ts`（移植 20 套） |
 | 默认 Markdown 样式（默认 block / 代码块内联 / 表格） | `theme-system.md §32–§33` |

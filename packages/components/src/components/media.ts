@@ -55,6 +55,9 @@ function renderImage(node: ComponentNode, ctx: RenderContext): string {
   const imgStyle = css({
     width: '100%',
     display: 'block',
+    // 主题的 `img {}` 可能带描边/内边距（例如 bauhaus 的 3px 黑框）：内容盒下
+    // width:100% 会再叠上边框宽度，图片于是比正文宽 6px，手机上就是横向滚动。
+    'box-sizing': 'border-box',
     'border-radius': rounded ? palette.radius : '0',
     'box-shadow': shadow ? `0 8px 24px ${scrim(palette.primary, 0.18)}` : undefined,
     'object-fit': prop(p, 'fit', 'cover') || undefined,
@@ -123,6 +126,7 @@ function renderGallery(node: ComponentNode, ctx: RenderContext): string {
         `<img src="${escapeAttr(img.src)}" alt="${escapeAttr(img.alt)}" style="${css({
           width: '100%',
           display: 'block',
+          'box-sizing': 'border-box',
           'border-radius': palette.radiusSm,
           'object-fit': 'cover',
         })}"/>${cap}</section>`
@@ -162,6 +166,7 @@ function renderImageCard(node: ComponentNode, ctx: RenderContext): string {
     height: isLeft ? '100%' : 'auto',
     'min-height': isLeft ? '92px' : undefined,
     display: 'block',
+    'box-sizing': 'border-box',
     'object-fit': 'cover',
     'border-radius': isLeft ? `${palette.radius} 0 0 ${palette.radius}` : `${palette.radius} ${palette.radius} 0 0`,
     'flex-shrink': 0,
