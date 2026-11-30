@@ -896,6 +896,12 @@ describe('hero：图上叠字（背景图 + 正常流文字，不用 position）
     expect(ctx.diagnostics.filter((d) => d.component === 'hero')).toHaveLength(1)
   })
 
+  it('bg-position 也不输出 position（只改 background-position，不是定位）', () => {
+    const html = render(':::hero{image="https://x/a.jpg" bg-position="50% 20%" board="true"}\n文字\n:::')
+    expect(html).toContain('background-position:50% 20%')
+    expect(html).not.toMatch(/(?:^|[;\s])position:/)
+  })
+
   it('能往返回导为 :::hero', () => {
     const back = htmlToMarkdown(render(':::hero{image="https://x/a.jpg" height="300px"}\n图上文字\n:::'))
     expect(back.components[0]?.name).toBe('hero')
