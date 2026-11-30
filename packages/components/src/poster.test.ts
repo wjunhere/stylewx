@@ -135,12 +135,35 @@ describe('bleed：横向铺满', () => {
     expect(render(':::bleed{edge="true" radius="8px" bg="#eee" frame}\nx\n:::')).not.toContain('position')
   })
 
-  it('出血块抬 max-width，防止读者端把它夹回 100% 后整体左移（§35.10）', () => {
-    expect(firstOpenTag(render(':::bleed{edge="true"}\nx\n:::', '24px 28px'))).toContain('max-width:200%')
-    expect(firstOpenTag(render(':::screen{edge="true"}\nx\n:::', '24px 28px'))).toContain('max-width:200%')
-    expect(firstOpenTag(render('::::split{edge="true"}\n:::col\nx\n:::\n::::', '24px 28px'))).toContain('max-width:200%')
+  it('出血块抬 max-width 且必须带 !important，否则读者端的 max-width:100% 会把它夹回去（§35.10 / §35.18）', () => {
+    // 五个组件都会横向出血，缺一个就是那一屏右边漏白。
+    const cases: Array<[string, string]> = [
+      ['bleed', ':::bleed{edge="true"}\nx\n:::'],
+      ['screen', ':::screen{edge="true"}\nx\n:::'],
+      ['split', '::::split{edge="true"}\n:::col\nx\n:::\n::::'],
+      ['hscroll', ':::hscroll{edge="true" scroll="true"}\n![a](https://x/1.jpg)\n\n![b](https://x/2.jpg)\n:::'],
+      ['hero', ':::hero{edge="true" image="https://x/1.jpg"}\nx\n:::'],
+    ]
+    for (const [name, md] of cases) {
+      const tag = firstOpenTag(render(md, '24px 28px'))
+      expect(tag, name).toContain('max-width:200% !important')
+    }
     // 不出血时不写，输出保持原样
     expect(firstOpenTag(render(':::bleed\nx\n:::', '24px 28px'))).not.toContain('max-width')
+  })
+
+  it('出血块的 max-width 一律带 !important（不带就是「本地绿、真机漏白」）', () => {
+    const md = [
+      ':::bleed{edge="screen"}\nx\n:::',
+      ':::screen{edge="screen"}\nx\n:::',
+      '::::split{edge="screen"}\n:::col\nx\n:::\n::::',
+      ':::hscroll{edge="screen" scroll="true"}\n![a](https://x/1.jpg)\n\n![b](https://x/2.jpg)\n:::',
+      ':::hero{edge="screen" image="https://x/1.jpg"}\nx\n:::',
+    ].join('\n\n')
+    const html = render(md, '24px 22px')
+    // 每一条 max-width:200% 后面都必须跟 !important
+    expect(html).not.toMatch(/max-width:200%(?!\s*!important)/)
+    expect([...html.matchAll(/max-width:200% !important/g)]).toHaveLength(5)
   })
 })
 
@@ -354,8 +377,8 @@ describe('hscroll：横向画廊', () => {
     const edge = firstOpenTag(render(`:::hscroll{scroll="true" edge="true"}\n${THREE}\n:::`, '24px 28px'))
     expect(edge).toContain('margin-left:-28px')
     expect(edge).toContain('align-self:stretch')
-    // 出血块也要抬 max-width，否则读者端把它夹回 100% → 整体左移、右侧留白
-    expect(edge).toContain('max-width:200%')
+    // 出血块也要抬 max-width（带 !important），否则读者端把它夹回 100% → 右边漏一条白边（§35.18）
+    expect(edge).toContain('max-width:200% !important')
   })
 
   it('能往返回导为 :::hscroll（正文按 raw 保存）', () => {
