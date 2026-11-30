@@ -51,6 +51,12 @@ function renderImage(node: ComponentNode, ctx: RenderContext): string {
   const barTone = prop(p, 'tone', 'primary')
   const width = prop(p, 'width', 'full')
   const overlay = prop(p, 'caption-position', prop(p, 'position', 'bar')) === 'overlay'
+  /**
+   * 下外边距（`gap`）：以前写死成 `spacing.block`（16px），拼贴列里因此永远留一条列底色。
+   * 当时的绕法是把列底色设成和截图纸色一样（≈245,243,237）把它藏掉 —— 那是巧合，不是设计（REPORT §2 ④）。
+   * 退化：不给 → 仍然是主题块间距，与加参数之前逐字一致。
+   */
+  const gap = prop(p, 'gap', palette.blockGap)
 
   /**
    * 比例（`aspect="9/16"`）：海报的节奏由图片比例决定。
@@ -114,7 +120,7 @@ function renderImage(node: ComponentNode, ctx: RenderContext): string {
     : ''
 
   const outerStyle = css({
-    margin: `0 0 ${palette.blockGap}`,
+    margin: `0 0 ${gap}`,
     width: width === 'full' ? undefined : width === 'inset' ? '86%' : width,
     'margin-left': width === 'inset' ? 'auto' : undefined,
     'margin-right': width === 'inset' ? 'auto' : undefined,

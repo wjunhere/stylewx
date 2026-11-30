@@ -33,15 +33,16 @@
 | 原语 | 作用 | 关键参数 |
 |---|---|---|
 | `:::bleed` | 全幅块：去掉左右内边距，内部图片 `width:100%` 铺满 | `edge`（`true` 贴正文内框 / `screen` 贴屏幕边 / 像素）、`fill`、`pad`、`gap`、`radius`、`flush` |
-| `:::screen` | 全幅色块屏：整屏一色块，上下可出血，内部可嵌套任意组件 | `variant`、`tone`/`bg`/`fg`、`pad`、`fill`/`min-height`/`aspect`、`skew`/`rotate`、`valign`、`eyebrow`/`title`/`subtitle` |
-| `:::overlap` | 纵向叠压：负 `margin-top`，把本块压住上一块 | `pull`（`auto` = 一个块间距）、`z`、`bg`、`pad` |
+| `:::screen` | 全幅色块屏：整屏一色块，上下可出血，内部可嵌套任意组件 | `variant`、`tone`/`bg`/`fg`、`pad`（容器内边距）、**`text-pad`**（内容内边距）、`fill`/`min-height`/`aspect`、`skew`/`rotate`、`valign`、`eyebrow`/`title`/`subtitle` |
+| `:::overlap` | 纵向叠压：负 `margin-top`，把本块压住上一块 | `pull`（`auto` = 一个块间距）、**`edge`**、`z`、`bg`、`pad` |
 | `:::split` + `:::col` | 左右拼贴：容器排成一行，列用 `span` 定权重、`pull` 允许压过去 | `gap`、`align`、`span`、`pull`、`z`、`bg`/`fg` |
-| `:::hscroll` | 横向画廊：一排图可左右滑（纯 CSS），显式 `scroll` 才开启 | `scroll`、`item`、`space`、`hint`/`hint-color`、`edge` |
+| `:::hscroll` | 横向画廊：一排图可左右滑（纯 CSS），显式 `scroll` 才开启 | `scroll`、`item`、`space`、**`aspect`**、`hint`/`hint-color`、`edge` |
 | `:::vtext` | 竖排文字：字从上往下、行从右往左（`writing-mode`） | `size`、`height`、`weight`、`tracking`、`tone`/`fg`、`align` |
 | `:::fold` | 竖向折叠：固定高度 + 框内上滑 + 底边渐隐 | `height`、`fade`、`fade-color`、`hint`/`hint-color`、`bg`、`gap` |
-| `:::hero` | 图上叠字：背景图做底，文字按正常流排在上面 | `image`、`height`/`aspect`、`align`、`scrim`、`fg`、`pad`、`radius`、`edge` |
+| `:::hero` | 图上叠字：背景图做底，文字按正常流排在上面 | `image`、`height`/`aspect`、`align`、`scrim`、**`board`/`board-bg`/`board-fg`/`board-pad`**、**`bg-position`**、`fg`、`pad`、`radius`、`edge` |
 
-图片比例不是新原语，是 `:::image` 的参数（`aspect` / `fit`），理由见 §35.16 ②。
+图片比例不是新原语，是 `:::image` 的参数（`aspect` / `fit` / **`gap`**），理由见 §35.16 ②。
+粗体的五个参数是 **v6 新增**（真文章实测补的缺口，见 §35.19）。
 
 两条通用规则，四个原语共享：
 
@@ -658,13 +659,13 @@ edge 就是块自己的出血量）。本地量到 chrome 20 → 42px，chrome 2
 所以那个绝对值不拿来当验收数据 —— **验收判据是「两侧都贴死 / 白边 0」**。
 
 **修复**：`bleedMaxWidth()` 返回 `200% !important`（`components/src/components/poster.ts`）。
-覆盖面逐个确认过，横向出血的组件**共 5 个，全部覆盖**：
+覆盖面逐个确认过，横向出血的组件**共 5 个，全部覆盖**（v6 起 `:::overlap{edge}` 也算一个）：
 
 | 组件 | 为什么会漏白 |
 |---|---|
 | `:::bleed` / `:::screen` / `:::split` / `:::hero` | `margin-left` + `margin-right` 都是 `-inset` |
 | `:::hscroll{edge}` | 同上（注意它的**轨道**早在 §35.10 就有 `!important`，漏的是根节点这条） |
-| `:::overlap` | **不在范围内**：它只有纵向负 margin（`pull`），本来就不横向出血。REPORT 里那条「overlap 只能到正文容器边」是缺 `edge` 参数的已知缺口，和这条夹子无关 |
+| `:::overlap` | 不在范围内（**v6 之前**）：它只有纵向负 margin（`pull`），本来就不横向出血。REPORT 里那条「overlap 只能到正文容器边」是缺 `edge` 参数的已知缺口，与这条夹子无关 —— **v6 加了 `overlap{edge}`（§35.19 ②），它现在是第 5 个出血原语，同样走 `bleedMaxWidth()`** |
 | `:::col{pull}` | 不在范围内：`pull` 是 flex 行内向左压进前一列，不是对容器出血 |
 
 **本地验证（全是 Chromium，不能当真机结论）**：
@@ -702,3 +703,159 @@ A/B 说明「本地一直是绿的，因为本地没有那条夹子」；B/C 是
 |---|---|
 | `我给公众号排版写了个 MCP 工具` | 修复前（整篇右侧白边） |
 | `我给公众号排版写了个 MCP 工具（修白边）` | 修复后，待真机复验 |
+
+### 35.19 v6：真文章实测出来的五处缺口（`board` / `overlap{edge}` / `hscroll{aspect}` / `image{gap}` / `screen{text-pad}`）
+
+这一节的东西不是想出来的，是一次**真文章逐屏排版**撞出来的（12 屏海报稿，报告在
+`$STYLEWX_WORKSPACE/out/poster-article/REPORT.md` §2）。每条都是「当时的绕法」→「缺的是什么」→「现在怎么给」。
+五个新参数全部**缺省退化**：不给它们，0.8.1 的渲染结果一个字节都不变（守法和证据见本节末）。
+
+| # | 当时怎么绕的 | 真正缺的 | v6 给的参数 |
+|---|---|---|---|
+| ① | 在 `:::hero` 里嵌一层 `:::screen` 当底部字幕带 | 一块**贴满宽度、可定位、不透明**的文字板 + 背景定位 | `hero{board board-bg board-fg board-pad}` + `hero{bg-position}` |
+| ② | 外面套一层 `screen{pad=0 edge=screen}` 让 overlap 吃到内宽 | `overlap` 自己的横向出血 | `overlap{edge}` |
+| ③ | 为版式换图（把 1.72 那张换成 1.60 的） | 画廊里的图统一比例 | `hscroll{aspect}` |
+| ④ | 把列底色设成和截图纸色一样把它藏掉（巧合） | `:::image` 的下外边距可去 | `image{gap}` |
+| ⑤ | 手算 `hscroll{edge="26"}` 去抵消 `screen{pad}` | 容器内边距 / 内容内边距拆成两个参数 | `screen{text-pad}` |
+
+> 本节的两个参数（`board` / `bg-position`）与另外三个新参数**都没上过真机**：
+> Android 与 iOS 都未验。它们用的全是已验证保留的声明，但「验证过声明」不等于「验证过这个组合」（§35.10 的教训）。
+> 已验的旧结论照旧写在本节引用它的地方，不因为本轮改动而升级。
+
+#### ① `hero{board}` + `hero{bg-position}`
+
+**症状**：封图自带标题字时，`hero` 再叠大字 → 两层字在同一处打架
+（`out/poster-article/evidence-hero-bigtype-01.png` / `-02.png`）。
+`aspect` 只能把盒子改宽（上下裁）或改高（左右裁），**没有任何参数能「只取图的上半幅」**；
+`pad` 只能撑内边距，做不出一条满宽色带。当时的绕法是「整幅图不裁切 + 底部用嵌套 `:::screen` 做字幕带」。
+
+**实现**：板就是**正文自己**。`layoutBody` 的正文容器拿四样东西：
+
+```
+align-self: stretch            ← 贴满宽度（不是 width:100%，见下）
+background-color: <板底色>      ← 默认取块的底色
+padding: <board-pad>           ← 默认 = pad，所以开板只改色带的「范围」，不改文字缩进
+margin-left/right: -<pad 的左右值>   ← 抵消容器内边距 → 色带贴到块的左右边
+margin-top / -bottom: 贴边那一侧再抵消一次   ← align=start/end 时色带贴到块的顶/底
+```
+
+三个坑：
+
+- **贴满宽度不能用 `width:100%`**：左右给了负外边距之后，`width:100%` 会让它「宽不变、整体左移」
+  （百分比按包含块算）。要贴满只能用 flex 的 `align-self: stretch`。本地实测：
+  `width:100%` 时板是 `26…416`，`stretch` 才是 `0…390`。
+- **板必须是正文自己，不能是兄弟层**：`position` 被过滤，兄弟层要么靠负外边距抬上来（那就要知道上一块多高），
+  要么靠 `transform` —— 两条都比「正文自己带底色」更脆。正文带底色之后文字仍在普通流里，
+  可搜、可选中、可改，且**不需要压暗层也读得清**（板是不透明的）。
+- **`board="top"` 只覆盖文字位置，不碰压暗方向**：`scrim` 的方向仍绑在 `align` 上（REPORT §2 ⑩ 的已知缺口，
+  本轮**没动**）。想让「板在顶部、下半幅更暗」就写 `board="top"` + `align="end"` + `scrim=…`。
+
+**`bg-position`**：只收 CSS 关键字（`center` / `top` / `50% 20%`），走 `cssKeyword()` 白名单
+（字母数字 `% . , -` 空白）。挡的是两条实测过的雷：样式值里带引号 → 微信**整条 style 被清空**（§35.16 ④）；
+带 `;` → 一条声明变两条。写歪了**忽略并报诊断**，不退化成「什么都不输出」。
+
+**本地几何**（390 画布，读者端 22px chrome，`tmp/poster-gaps/hero-board.mjs`）：
+
+| 写法 | 文字板 | 板底色 | 结论 |
+|---|---|---|---|
+| 修复前（大字直接压图） | `26…364`，无底色 | 透明 | 两层字打架，读不清 |
+| `board` + `board-bg=纸白` | **`0…390`**，上沿 19.45、下沿 165.95（= 块底） | `rgb(241,239,232)` | 贴满、贴底、不透明 |
+| `board="top"` + `aspect="47/16"` + `bg-position="center top"` | `0…390`，上沿 0、下沿 73.5 | 不透明 | 只露图的上半幅 |
+| 同上，只把 `bg-position` 换成 `center bottom` | 同上 | 同上 | **背景位置真的起作用**（对照组） |
+
+**未验**：`board` / `bg-position` **没上过真机**（Android 与 iOS 都未验）。它用的全是已验证保留的声明
+（`background-color` / `padding` / 负 `margin` / `align-self`），但「验证过声明」不等于「验证过这个组合」——
+所以本节不写「已验」。
+
+#### ② `overlap{edge}`
+
+**症状**：压在全幅图上的卡片左右各缩 22px（bleed `0…390`、overlap `22…368`），看起来像对齐失误。
+
+**实现**：与 `:::bleed` **同一份** `bleedInset()` + 同一条 `bleedMaxWidth()`（`200% !important`）。
+出血原语因此从 4 个变 5 个（§35.18 那张表的范围也要跟着扩一格）。
+**必须走 `!important`**：PR #10 刚证明读者端的 `.rich_media_content *{max-width:100%!important}` 会夹住
+任何不带 `!important` 的 `max-width` —— 症状是单边漏白，不是整体缩。
+
+**本地实测**（`tmp/poster-gaps/render-gaps.mjs`，第 10 屏）：`overlap` 从 `22…368` 变成 **`0…390`**，
+`max-width` 计算值 `200%`，`margin-left/right` 都是 `-22px`。
+
+#### ③ `hscroll{aspect}`
+
+**症状**：4 张图 3 张 1.60、1 张 1.72，`item` 是**定宽** → 带子下沿出台阶（差 5.34px）。
+当时的「解法」是换图，那等于为了版式挑图。
+
+**实现**：每张 `<img>` 上加 `aspect-ratio` + `object-fit:cover` —— 与 `:::image{aspect}` **同一条路线 A**
+（`<img>` + `aspect-ratio`，不是背景图；理由见 §35.16 ②：只有 `<img>` 有 `alt` 与点击看大图）。
+比例走 `ratioOf()`，**不写死任何比例常量**；退化形（不写 `scroll` 的纵向图片流）也吃同一个比例。
+
+**本地实测**：四项盒子比例全是 **1.6**（声明 `8 / 5`），下沿极差 **0px**（修复前 5.34px）；
+`object-fit: cover` 逐项都在 —— 第 4 张原图 1.72 是被**裁**的，不是压扁。
+
+**未验**：`hscroll` 的横滑本身是 **Android 已验 / iOS 未验**（§35.14）；但 `aspect` 这个新参数没上过真机。
+
+#### ④ `image{gap}`
+
+**症状**：`:::image` 的下外边距写死成 `spacing.block`（16px），放进拼贴列时图下方**永远留一条列底色**。
+当时的绕法是把列底色设成和截图纸色一样（≈`245,243,237`）把它藏掉 —— 那是巧合，不是设计。
+
+**实现**：`gap` 参数，默认仍是 `palette.blockGap`（退化零差异）。注意它只改**图片包层**的下外边距，
+不动图本身（宽度 / 圆角 / 比例都不受影响）。
+
+**本地实测**（第 09 屏）：图下外边距 `16px → 0px`，图下沿到图片包层下沿 `0px` —— 那一条列底色没了。
+
+#### ⑤ `screen{text-pad}`
+
+**症状**：`pad` 一身二职。出血屏里 `pad="52px 0"` 能让画廊铺满，但标题第一个字也贴到屏幕边；
+把 `pad` 给回 26px，画廊就得再写 `hscroll{edge="26"}` 手动抵消。**多一个手算常量，就多一处会锈的地方。**
+
+**实现**：`text-pad` 是**内容内边距**，按标签加在正文的**文字块**上（`p` / `h1..h6` / `ul` / `ol` /
+`blockquote` / `pre` / `table` / `figure` / `dl`），并且：
+
+- **整棵跳过嵌套组件子树**（`data-swx` 标记）—— `:::card` 自带底色与内边距，硬塞一层 padding 会破版；
+- **跳过只包一张图的包层** —— 否则图会被缩进去，正好和「图铺满」相反；
+- 眉标 / 标题 / 副标题三块 chrome 也各拿一份（它们不是正文，但也算「字」）。
+
+**代价说清**：这是**按标签**判断，不是按语义。直接写进正文的嵌套组件（`:::card` 等）不吃这条 padding，
+会贴着屏边 —— 要它有留白就把 `pad` 的横向给回去。这是「图铺满 + 字不贴边」这个组合的必然代价，
+不是漏做。
+
+**本地实测**（第 06 屏）：`pad="52px 0"` + `text-pad="0 26px"` → 画廊左偏移 **0**（贴满）、
+标题文字左偏移 **26**（不贴边）。修复前是「画廊 `-22`、标题 `26`」，且要靠 `hscroll{edge="26"}` 硬凑。
+
+#### 退化：怎么证明「不给参数时一个字节都不变」
+
+单测守不住这件事（单测只覆盖写到的用例），所以做了**跨版本逐字节比对**（`tmp/poster-gaps/render-all.mjs`）：
+
+- 基线 = 本分支的父提交 `088ba7c`（PR #10 的头，已发布 0.8.1 的渲染行为）；
+- 样本 = 工作区里全部 20 篇文章 + 3 篇覆盖全部版式原语 / 图片变体 / 老组件混排的样本；
+- 交叉 36 套预置主题 → **828 份**渲染产物；
+- 结果：`head.json` 与 `base.json` **逐字节完全相同**（比对脚本只比 HTML 字符串，不含路径与标题）。
+
+同一批产物再在本地 Chromium 里逐屏截图比字节（`gaps/before-*` vs `gaps/after-*`，12 屏 + 整页）：
+**13 张 PNG 全部相同**。
+
+#### 用参数重排的那四屏（证明参数真能用上）
+
+`$STYLEWX_WORKSPACE/articles/stylewx-推文-海报版-v6.md`（原稿 `stylewx-推文-海报版.md` 一字未改，另存一份）：
+
+| 屏 | 原稿的绕法 | v6 的写法 | 量到的差别 |
+|---|---|---|---|
+| 01 | `hero` 里嵌一层 `:::screen` 当字幕带 | `hero{board board-pad="20px 26px 14px"}` | 少一层容器；文字板 `0…390`、下沿贴块底 |
+| 06 | `screen{pad="52px 26px 44px"}` + `hscroll{edge="26"}` | `screen{pad="52px 0 44px" text-pad="0 26px"}` + `hscroll{aspect="8/5"}` | 手算的 `edge="26"` 没了；四项下沿极差 **0px** |
+| 09 | 列底色凑成截图纸色把它藏掉 | `:::image{gap="0"}` | 图下那条列底色 `16px → 0px` |
+| 10 | `screen{pad=0 edge=screen}` 套 `bleed{edge=false}` + `overlap` | 外层 `screen` 整层删掉：`bleed{edge="screen"}` + `overlap{edge="screen"}` | overlap `22…368` → **`0…390`** |
+
+截图：`out/poster-article/gaps/v6-01…13.png`（逐屏）+ `v6-full.png`；对照 `before-*`（原稿）/ `after-*`（原稿 + 新代码，
+证明退化）/ `hero-board.png`（① 的 A/B/C/D 四联）。
+
+#### 已知但本轮没做（REPORT §2 的 ⑥–⑩）
+
+列进报告即可，本轮**不动**，因为它们都不是「绕不过去」的硬伤：
+
+| # | 缺口 | 现状 |
+|---|---|---|
+| ⑥ | `screen` 的 recolor 只改字色、不改 `code` 的底色 | 纸白屏上的 `code` 仍是深底药丸（像标签，观感能接受，但是巧合） |
+| ⑦ | `vtext` 没有自动高度 / `skew` 连字一起斜 | `vtext{height}` 写小了会换列；`screen{skew}` 没有 counter-skew 写法 |
+| ⑧ | `fold` 只有一种渐隐色 | 浅色长图放深色屏里会被渐成一条脏灰 |
+| ⑨ | `hero` 的压暗方向绑在 `align` 上 | 想要「上亮下暗」只能整体换 `align`，`scrim` 没有方向/起止位置（`board` 能绕开可读性问题，但不等于修好了它） |
+| ⑩ | 两个闸门对海报版面口径不一致 | `validator` 的 `line-height:0` 误报；`review_article` 的 `hierarchy` 对海报版式是盲的 |

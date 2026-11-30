@@ -70,6 +70,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'tone', type: 'dark | light', description: '仅当 caption-position="overlay" 时生效：贴底图注条用深底白字还是浅底', default: 'light' },
       { name: 'aspect', type: '比例', description: '图片比例（如 9/16、4/3、1）：海报的节奏由比例决定；**不给就按原图**，不输出比例声明；**Android 已验**能按比例裁切而不压扁（单机单次，iOS 未验，§35.17）' },
       { name: 'fit', type: 'cover | contain', description: '有了 aspect 后图怎么填：cover=填满并裁切，contain=完整显示、留底色；不给 aspect 时无效果', default: 'cover' },
+      { name: 'gap', type: 'css 长度', description: '图下的外边距；拼贴列里想贴死就写 gap="0"（以前写死成主题块间距，列底色永远漏一条）', default: '主题块间距' },
     ],
     notes:
       '比例走 **`<img>` + `aspect-ratio` + `object-fit`**（不是背景图）：只有 img 才有 `alt` 与微信的点击看大图。' +
@@ -108,6 +109,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'hint', type: 'text', description: '滑动提示文案；hint=false 关掉', default: '左右滑动查看' },
       { name: 'hint-color', type: '颜色', description: '提示文案颜色（深色块里要传）', default: '主题弱文本色' },
       { name: 'edge', type: 'boolean | screen | number', description: '是否左右出血到容器边缘（同 :::bleed）', default: 'false' },
+      { name: 'aspect', type: '比例', description: '画廊里每张图统一比例（如 8/5、4/3、1）：定宽项 + 混比例图会在带子下沿留台阶，给比例就按它裁切而不是压扁；不给则按原图' },
     ],
     notes:
       '结构逐字对照一篇**真机确认可滑**的已发布文章（docs/design/poster-layout.md §35.10）：' +
@@ -246,7 +248,8 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'tone', type: TONE_CHOICES, description: '配色', default: 'primary' },
       { name: 'bg', type: '颜色', description: '显式底色（给了就不继承主题字色，按亮度取黑或白）' },
       { name: 'fg', type: '颜色', description: '显式字色' },
-      { name: 'pad', type: 'css 简写', description: '内边距', default: '44px 26px' },
+      { name: 'pad', type: 'css 简写', description: '容器内边距（底色的边界）', default: '44px 26px' },
+      { name: 'text-pad', type: 'css 简写', description: '内容内边距：**只**加在文字上（标题 / 副标题 / 正文段落），图片与嵌套组件不吃 —— 出血屏里靠它做到「图铺满、字不贴边」，不用再手算 hscroll{edge} 去抵消', default: '不加' },
       { name: 'min-height', type: 'css 长度', description: '最小高度（配合 valign=center 可做整屏构图）' },
       { name: 'fill', type: 'boolean | screen | svh', description: '一屏高度：输出 min-height:100vh + 100dvh，与 min-height 同时给时它生效（Android 已验：≈阅读区高度，见 §35.11）', default: 'false' },
       { name: 'aspect', type: '比例', description: '用比例算高度（如 9/16）；Android 已验能生效（§35.11）' },
@@ -275,6 +278,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
 :::`,
     props: [
       { name: 'pull', type: 'auto | number', description: '向上收进多少：auto=一个块间距（正好抵掉上一块的下外边距，连图不再露白缝），数字=像素', default: '0（普通流式）' },
+      { name: 'edge', type: 'boolean | screen | number', description: '横向出血：与 :::bleed 同一套算法（true=贴正文内框 / screen=贴屏幕边 / 数字=像素，超上限自动收敛并告警）—— 压在全幅图上的卡片不用再套一层 screen 才能贴边', default: 'false' },
       { name: 'z', type: 'number', description: 'z-index（要压住的是**前一**块时才需要，后块本来画在上面）' },
       { name: 'gap', type: 'css 长度', description: '本块下外边距', default: '0' },
       { name: 'bg', type: '颜色', description: '底色（压在图上的卡片用它）' },
@@ -489,6 +493,11 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'fg', type: '颜色', description: '字色（默认有图=白、无图=按底色取黑白）' },
       { name: 'tone', type: TONE_CHOICES, description: '无图时的底色来源（退化成纯色块屏）', default: 'dark' },
       { name: 'bg', type: '颜色', description: '显式底色（兼作图的兜底色）' },
+      { name: 'board', type: 'boolean | start | center | end', description: '实底文字板：正文变成一条贴满块宽的**不透明色带**（底色 + 内边距，左右/贴边那一侧用负外边距抵消 pad），封图自带字时不会再两层字打架；写 true 位置跟 align，写 start/center/end 则覆盖文字位置。不给 = 以前的行为', default: 'false' },
+      { name: 'board-bg', type: '颜色', description: '文字板底色', default: '块的底色（bg / tone）' },
+      { name: 'board-fg', type: '颜色', description: '文字板字色', default: 'fg，否则按板底色取黑白' },
+      { name: 'board-pad', type: 'css 简写', description: '文字板内边距', default: '同 pad' },
+      { name: 'bg-position', type: 'css 关键字', description: '背景图铺放位置（center / top / 50% 20%）：aspect 只能整体裁，取不到「只露图的上半幅」', default: 'center' },
       { name: 'pad', type: 'css 简写', description: '内边距（文字的边距也靠它，不用 position）', default: '28px 24px' },
       { name: 'radius', type: 'css 长度', description: '圆角（给了才开裁切）' },
       { name: 'edge', type: 'boolean | screen | number', description: '是否左右出血到容器边缘（同 :::bleed）', default: 'false' },
@@ -501,7 +510,10 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       '压暗层是多层背景的第一层 —— CSS 里**第一层画在最上面**，把 url 写在前头等于把压暗层藏到图后面（v5 probe 两种层序并排验过）。' +
       '缺图时退化成纯色块屏（同 `:::screen`），不留空白。' +
       '背景图 URL 由 publisher 的 relocate 一并搬运（它既改 `<img src>` 也改 `background-image:url(...)`）；搬不到就是整块不显示。' +
-      '**平台：Android 已验**（单机单次，小米 HyperOS / 微信 Android 客户端）：白字压在图上看得清、压暗层正常显示；iOS 未验（§35.17）。',
+      '`board` 是 **v6 新增**：正文本身就是那条色带（底色 + 内边距 + 用等值负外边距抵消 pad），文字仍在普通流里、不用 position；' +
+      '`bg-position` 同理（只收 CSS 关键字，含引号或分号会让微信整条 style 被清空，所以写了就直接忽略并告警）。' +
+      '**平台：Android 已验**（单机单次，小米 HyperOS / 微信 Android 客户端）：白字压在图上看得清、压暗层正常显示；iOS 未验（§35.17）。' +
+      '`board` / `bg-position` 两个新参数**未上真机**（Android / iOS 都未验，只验了本地几何与属性存活）。',
   },
 
   // ---------------- 装饰 ----------------

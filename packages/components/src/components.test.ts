@@ -511,6 +511,26 @@ describe('image 的 aspect：图片比例（路线 A：img + aspect-ratio + obje
   })
 })
 
+describe('image 的 gap：拼贴列里能贴死（以前下外边距写死成主题块间距）', () => {
+  const outerStyle = (html: string): string => /^<section style="([^"]*)"/.exec(html)?.[1] ?? ''
+
+  it('不给 gap：仍是主题块间距（与加参数之前逐字一致）', () => {
+    expect(outerStyle(render(':::image{src="https://x/a.jpg"}\n:::'))).toContain('margin:0 0 16px')
+  })
+
+  it('gap="0" 能去掉图下的那一条列底色', () => {
+    expect(outerStyle(render(':::image{src="https://x/a.jpg" gap="0"}\n:::'))).toContain('margin:0 0 0')
+    expect(outerStyle(render(':::image{src="https://x/a.jpg" gap="24px"}\n:::'))).toContain('margin:0 0 24px')
+  })
+
+  it('gap 只改下外边距，不动宽度与图本身', () => {
+    const html = render(':::image{src="https://x/a.jpg" gap="0" aspect="2/3"}\n:::')
+    expect(outerStyle(html)).not.toContain('margin-left')
+    expect(/<img [^>]*style="([^"]*)"/.exec(html)?.[1] ?? '').toContain('aspect-ratio:2/3')
+    expect(html).not.toMatch(/(?:^|[;\s])position:/)
+  })
+})
+
 describe('组件样式覆盖（root / * / 语义槽位）', () => {
   // 每个组件一份「把所有部位都写出来」的样本，确保登记表里的槽位都真的可达
   const SLOT_SAMPLES: Record<string, string> = {

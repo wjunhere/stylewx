@@ -188,6 +188,43 @@ describe('overlap：纵向叠压', () => {
   it('pull=0 且不给 z 时不做多余的 transform（transform 属 GRAY 档）', () => {
     expect(render(':::overlap\nx\n:::')).not.toContain('transform')
   })
+
+  // ---- v6：overlap{edge}，与 :::bleed 同一套出血算法（REPORT §2 ②）
+
+  it('不给 edge：无负外边距、无 max-width（普通流式，与加参数之前逐字一致）', () => {
+    const root = firstOpenTag(render(':::overlap{pull="20"}\nx\n:::', '24px 28px'))
+    expect(root).not.toContain('margin-left:-')
+    expect(root).not.toContain('margin-right:-')
+    expect(root).not.toContain('max-width')
+  })
+
+  it('edge=true 贴到正文内框（主题页边距），edge="screen" 再多吃一个读者端 chrome', () => {
+    const inner = firstOpenTag(render(':::overlap{pull="20" edge="true"}\nx\n:::', '16px 22px'))
+    expect(inner).toContain('margin-left:-22px')
+    expect(inner).toContain('margin-right:-22px')
+    const screen = firstOpenTag(render(':::overlap{pull="20" edge="screen"}\nx\n:::', '16px 22px'))
+    expect(screen).toContain(`margin-left:-${22 + READER_CHROME_PX}px`)
+    expect(screen).toContain(`margin-right:-${22 + READER_CHROME_PX}px`)
+  })
+
+  it('edge 生效时抬 max-width 且必须带 !important（读者端 max-width:100% 会把它夹回去，§35.18）', () => {
+    // 不带 !important 的症状是真机上一侧贴死、一侧漏白 —— 这里直接守字符串
+    expect(firstOpenTag(render(':::overlap{edge="screen"}\nx\n:::', '16px 22px'))).toContain('max-width:200% !important')
+  })
+
+  it('edge 超过安全阀时 clamp 并报诊断（与其它四个原语同一份算法）', () => {
+    const ctx = makeCtx('16px 22px')
+    const html = renderDocument(':::overlap{edge="200"}\nx\n:::', ctx)
+    expect(firstOpenTag(html)).toContain(`margin-left:-${MAX_SAFE_BLEED}px`)
+    expect(ctx.diagnostics.filter((d) => d.component === 'overlap')).toHaveLength(1)
+  })
+
+  it('edge 不改变叠压行为：pull 仍生效、仍 lift，且不输出 position', () => {
+    const root = firstOpenTag(render(':::overlap{pull="56" edge="screen" bg="#fff"}\nx\n:::', '16px 22px'))
+    expect(root).toContain('margin:-56px 0 0')
+    expect(root).toContain('transform:translateZ(0)')
+    expect(render(':::overlap{pull="56" edge="screen"}\nx\n:::')).not.toMatch(/(?:^|[;\s])position:/)
+  })
 })
 
 describe('screen：全幅色块屏', () => {
@@ -234,6 +271,35 @@ describe('screen：全幅色块屏', () => {
 
   it('无正文时不输出空的正文容器', () => {
     expect(render(':::screen{title="只有标题"}\n:::')).not.toContain('data-swx-body')
+  })
+
+  // ---- v6：screen{text-pad}，容器内边距 / 内容内边距拆成两个参数（REPORT §2 ⑤）
+
+  it('不给 text-pad：标题 / 正文的样式与加参数之前逐字一致（不塞 box-sizing / padding）', () => {
+    const html = render(':::screen{title="标题"}\n正文\n:::')
+    expect(html).toContain('style="font-size:26px;font-weight:700;line-height:1.32;letter-spacing:0.5px"')
+    expect(html).toContain('<section data-swx-body="1" style="width:100%;margin-top:18px">')
+  })
+
+  it('text-pad 作用在文字上：眉标 / 标题 / 副标题与正文文字块都有内边距', () => {
+    const html = render(':::screen{edge="screen" pad="52px 0" text-pad="0 26px" eyebrow="眉标" title="标题" subtitle="副标题"}\n正文\n:::')
+    // 三块文字 chrome 各一份 + 正文里那一段 <p> 一份
+    expect(html.match(/padding:0 26px/g)?.length).toBe(4)
+    expect(/<p style="[^"]*padding:0 26px/.test(html)).toBe(true)
+  })
+
+  it('图片与嵌套组件不吃 text-pad：出血屏里才能「图铺满、字不贴边」', () => {
+    const html = render('::::screen{pad="52px 0" text-pad="0 26px" title="标题"}\n:::card{title="卡片"}\n卡片正文\n:::\n\n![图](https://x/a.jpg)\n::::')
+    // 卡片子树保持自己的内边距，一个字也不改
+    const card = html.slice(html.indexOf('data-swx="card"'))
+    expect(card).not.toContain('padding:0 26px')
+    // 包一张图的包层也不加内边距（否则图会被缩进去）
+    const afterImg = html.slice(html.indexOf('<img'))
+    expect(afterImg).not.toContain('padding:0 26px')
+  })
+
+  it('text-pad 不输出 position（靠 padding 搞定，不用定位）', () => {
+    expect(render(':::screen{text-pad="0 26px" title="标题"}\n正文\n:::')).not.toMatch(/(?:^|[;\s])position:/)
   })
 })
 
@@ -352,6 +418,40 @@ describe('hscroll：横向画廊', () => {
     expect(img).toContain('height:auto')
     expect(img).toContain('display:block')
     expect(img).toContain('margin:0')
+  })
+
+  // ---- v6：hscroll{aspect}，画廊里统一比例（裁切而非压扁，REPORT §2 ③）
+
+  it('不给 aspect：不输出比例声明，也不碰 object-fit（与加参数之前逐字一致）', () => {
+    const img = /<img [^>]*style="([^"]*)"/.exec(render(`:::hscroll{scroll="true"}\n${THREE}\n:::`))?.[1] ?? ''
+    expect(img).not.toContain('aspect-ratio')
+    expect(img).not.toContain('object-fit')
+    expect(img).toContain('height:auto')
+  })
+
+  it('aspect 生效：每张图都写同一个比例 + object-fit:cover（统一裁切，不压扁）', () => {
+    const html = render(`:::hscroll{scroll="true" aspect="8/5"}\n${THREE}\n:::`)
+    expect(html.match(/aspect-ratio:8\/5/g)?.length).toBe(3)
+    expect(html.match(/object-fit:cover/g)?.length).toBe(3)
+    // 比例接管高度：height:auto 还在，但 aspect-ratio 一在，高度就由比例算
+    expect(html).toContain('height:auto')
+  })
+
+  it('退化形（不写 scroll 的纵向图片流）也用同一个比例', () => {
+    expect(render(`:::hscroll{aspect="1"}\n${THREE}\n:::`)).toContain('aspect-ratio:1')
+  })
+
+  it('比例写歪了：忽略并报诊断（不静默输出一条无效声明）', () => {
+    const ctx = makeCtx()
+    const html = renderDocument(`:::hscroll{scroll="true" aspect="很宽"}\n${THREE}\n:::`, ctx)
+    expect(html).not.toContain('aspect-ratio')
+    const warnings = ctx.diagnostics.filter((d) => d.component === 'hscroll')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.message).toContain('很宽')
+  })
+
+  it('aspect 不输出 position', () => {
+    expect(render(`:::hscroll{scroll="true" aspect="3/4"}\n${THREE}\n:::`)).not.toMatch(/(?:^|[;\s])position:/)
   })
 
   it('滚动容器上不加 border-radius / 内边距（会被滚动视口裁掉）', () => {
@@ -731,6 +831,69 @@ describe('hero：图上叠字（背景图 + 正常流文字，不用 position）
 
   it('空正文不输出空壳', () => {
     expect(render(':::hero{image="https://x/a.jpg"}\n\n:::').trim()).toBe('')
+  })
+
+  // ---- v6：hero{board} —— 可定位的实底文字板（REPORT §2 ①）
+
+  it('不给 board：正文容器仍是 width:100%，没有底色与负外边距（与加参数之前逐字一致）', () => {
+    const html = render(':::hero{image="https://x/a.jpg" pad="28px 24px"}\n文字\n:::')
+    const body = /<section data-swx-body="1"[^>]*style="([^"]*)"/.exec(html)?.[1] ?? ''
+    expect(body).toBe('width:100%')
+  })
+
+  it('board 生效：正文变成贴满宽度的实底文字板（左右负外边距抵消容器内边距）', () => {
+    const html = render(':::hero{image="https://x/a.jpg" pad="28px 24px" align="end" board="true"}\n文字\n:::')
+    const body = /<section data-swx-body="1"[^>]*style="([^"]*)"/.exec(html)?.[1] ?? ''
+    // 左右各抵消 24px；align=end 再把下内边距也抵掉 —— 于是色带贴到块的底边
+    expect(body).toContain('margin-left:-24px')
+    expect(body).toContain('margin-right:-24px')
+    expect(body).toContain('margin-bottom:-28px')
+    // 默认底色取块的底色，字色按板底色取（黑/白）
+    expect(body).toContain('background-color:')
+    // 贴满宽度靠 flex 的 stretch：再写 width:100% 会算成「宽不变、整体左移」
+    expect(body).toContain('align-self:stretch')
+    expect(body).not.toContain('width:100%')
+  })
+
+  it('board 的位置跟 align；也可直接写 board="top" / "bottom" 覆盖（只覆盖文字，不碰压暗方向）', () => {
+    const start = render(':::hero{image="https://x/a.jpg" pad="20px" align="start" board="true"}\n文字\n:::')
+    expect(/<section data-swx-body="1"[^>]*style="([^"]*)"/.exec(start)?.[1] ?? '').toContain('margin-top:-20px')
+    expect(firstOpenTag(start)).toContain('justify-content:flex-start')
+    const top = render(':::hero{image="https://x/a.jpg" pad="20px" align="end" board="top"}\n文字\n:::')
+    expect(firstOpenTag(top)).toContain('justify-content:flex-start')
+    expect(/<section data-swx-body="1"[^>]*style="([^"]*)"/.exec(top)?.[1] ?? '').toContain('margin-top:-20px')
+    const bottom = render(':::hero{image="https://x/a.jpg" pad="20px" align="start" board="bottom"}\n文字\n:::')
+    expect(firstOpenTag(bottom)).toContain('justify-content:flex-end')
+  })
+
+  it('board-bg / board-fg / board-pad 都能改；默认 board-pad 跟 pad（开板只改色带范围，不改文字缩进）', () => {
+    const body = (md: string): string => /<section data-swx-body="1"[^>]*style="([^"]*)"/.exec(render(md))?.[1] ?? ''
+    expect(body(':::hero{image="https://x/a.jpg" pad="26px 18px" board="true"}\n文字\n:::')).toContain('padding:26px 18px')
+    const custom = body(':::hero{image="https://x/a.jpg" board="true" board-bg="#0b0f16" board-fg="#f1efe8" board-pad="18px 26px"}\n文字\n:::')
+    expect(custom).toContain('background-color:#0b0f16')
+    expect(custom).toContain('padding:18px 26px')
+    // 板里的字走普通流，字色按板底色取
+    expect(render(':::hero{image="https://x/a.jpg" board="true" board-bg="#0b0f16" board-fg="#f1efe8"}\n文字\n:::')).toContain('color:#f1efe8')
+  })
+
+  it('board 不输出 position（文字仍在普通流里，不是蒙层）', () => {
+    expect(render(':::hero{image="https://x/a.jpg" pad="26px 20px" align="end" board="true" board-bg="#000"}\n文字\n:::')).not.toMatch(/(?:^|[;\s])position:/)
+  })
+
+  // ---- v6：hero{bg-position}（aspect 只能整体裁，取不到「只露图的上半幅」）
+
+  it('bg-position 默认 center（与加参数之前一致），可改成 top / 50% 20%', () => {
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg"}\n文字\n:::'))).toContain('background-position:center')
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg" bg-position="top"}\n文字\n:::'))).toContain('background-position:top')
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg" bg-position="50% 20%"}\n文字\n:::'))).toContain('background-position:50% 20%')
+  })
+
+  it('bg-position 写歪了（含引号 / 分号）：忽略并报诊断，不把整条 style 弄坏', () => {
+    const ctx = makeCtx()
+    const style = /style="([^"]*)"/.exec(renderDocument(':::hero{image="https://x/a.jpg" bg-position="top;color:red"}\n文字\n:::', ctx))?.[1] ?? ''
+    expect(style).toContain('background-position:center')
+    expect(style).not.toContain('color:red')
+    expect(ctx.diagnostics.filter((d) => d.component === 'hero')).toHaveLength(1)
   })
 
   it('能往返回导为 :::hero', () => {
