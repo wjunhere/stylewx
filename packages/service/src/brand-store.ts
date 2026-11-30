@@ -14,9 +14,10 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { validateTheme, completeThemeBlocks } from '@stylewx/theme'
+import { validateTheme, completeThemeBlocks, resolveDeclValue } from '@stylewx/theme'
 import type { Theme } from '@stylewx/theme'
-import type { UserComponentDef } from '@stylewx/components'
+import { parseComponents } from '@stylewx/components'
+import type { ComponentNode, RenderNode, UserComponentDef } from '@stylewx/components'
 import { validateUserComponent, saveUserComponent } from './component-store.js'
 import { saveTheme } from './theme-store.js'
 import { serviceError } from './errors.js'
@@ -526,16 +527,42 @@ export interface ReviewIssue {
   suggestion: string
 }
 
+/**
+ * 版式原语：用来**搭版面**（切屏、出血、叠压、拼栏），不是往正文里塞的装饰块。
+ *
+ * 判据：一个原语「占掉一屏版面」，一个内容组件「占掉一段正文」。所以两者不能一起算堆砌 ——
+ * 海报式版面天生要用 6+ 种原语（清单就要求），把它们算进「组件堆砌」等于罚一种合法版式。
+ * 名单与 `docs/design/poster-layout.md §35.3` 的原语清单一一对应。
+ */
+export const LAYOUT_PRIMITIVES = new Set([
+  'bleed',
+  'screen',
+  'overlap',
+  'split',
+  'col',
+  'hscroll',
+  'vtext',
+  'fold',
+  'hero',
+])
+
 export interface ReviewArticleResult {
   pass: boolean
-  /** 主题标题/正文字号层级比（h1、h2 相对正文）。 */
-  hierarchy: { h1Ratio: number | null; h2Ratio: number | null }
-  /** 用到的组件类型与次数。 */
+  /**
+   * 版面层级比（相对正文）：h1 / h2 来自主题标题 block，poster 来自 `screen{title-size}`、
+   * `hero` 这类「版面大字」。后者是海报版式的层级载体 —— 它们不是 Markdown 标题标签。
+   */
+  hierarchy: { h1Ratio: number | null; h2Ratio: number | null; posterRatio: number | null }
+  /** 用到的组件类型与次数（含版式原语，供人看全文用度）。 */
   componentUsage: { name: string; count: number }[]
-  /** 组件类型数（>6 提示堆砌）。 */
+  /** 内容组件类型数（>6 提示堆砌）—— 不含版式原语。 */
   componentTypeCount: number
-  /** 每千字组件次数。 */
+  /** 每千字内容组件次数（不含版式原语）。 */
   componentsPerKiloChar: number
+  /** 版式原语统计：它们是在搭版面，单独列，不参与堆砌判断。 */
+  layoutUsage: { name: string; count: number }[]
+  /** 版式原语种类数。 */
+  layoutTypeCount: number
   issues: ReviewIssue[]
   /** 给 agent 的定性评审框架（Keep / Fix / Quick Wins + 眯眼测试）。 */
   qualitativePrompt: string
@@ -548,44 +575,137 @@ function parsePx(v: string | undefined): number | null {
 }
 
 /**
+ * 解析一个字号值到 px。
+ *
+ * 旧实现只认 `px`，于是 `h1: 1.5em`（默认主题模板就长这样）一律得 `null` ——
+ * 层级检查对 66 套预置主题里的 62 套是**瞎的**（实测：`hierarchy` 输出 null/null）。
+ * 相对单位按主题正文字号换算；`rem` 按 16px 根字号（微信阅读页的根字号）。
+ */
+function resolveFontPx(value: string | undefined, bodyPx: number, tokens?: Theme['tokens']): number | null {
+  if (!value) return null
+  // 主题里可能写 `{{fontSize}}`，先按 tokens 展开（与编译期同一条规则）
+  const raw = tokens ? resolveDeclValue(value, tokens) : value
+  const v = raw.trim()
+  const px = /^([\d.]+)px$/.exec(v)
+  if (px) return Number(px[1])
+  const em = /^([\d.]+)em$/.exec(v)
+  if (em) return Number(em[1]) * bodyPx
+  const rem = /^([\d.]+)rem$/.exec(v)
+  if (rem) return Number(rem[1]) * 16
+  const pct = /^([\d.]+)%$/.exec(v)
+  if (pct) return (Number(pct[1]) / 100) * bodyPx
+  const pt = /^([\d.]+)pt$/.exec(v)
+  if (pt) return (Number(pt[1]) * 4) / 3
+  return null
+}
+
+function ratioOf(px: number | null, bodyPx: number): number | null {
+  if (px === null || !bodyPx) return null
+  return Number((px / bodyPx).toFixed(2))
+}
+
+/**
+ * 正文字号的 px 基准。
+ *
+ * 只认「确定的」写法（px / 主题 token 展开后的 px）—— 正文的 `em`/`%` 是相对根节点的，
+ * 拿它当基准会把后面所有比值一起算歪；这种情况回退到主题 token 或 15px，与旧行为一致。
+ */
+function bodyFontPx(theme: Theme): number {
+  const raw = theme.blocks.p?.['font-size']
+  const resolved = raw ? resolveDeclValue(raw, theme.tokens) : undefined
+  const fromP = resolved ? /^([\d.]+)px$/.exec(resolved.trim()) : null
+  if (fromP) return Number(fromP[1])
+  return parsePx(theme.tokens.fontSize) ?? 15
+}
+
+/** 版式原语里承载「大字」的参数：这些才是海报的层级载体。 */
+const POSTER_SIZE_PROPS = ['title-size', 'size']
+
+/** 收集 `screen{title-size}` / `hero` / `vtext{size}` 等版面大字的 px 值。 */
+function collectPosterTitlePx(markdown: string, bodyPx: number): number[] {
+  const out: number[] = []
+  const walk = (nodes: RenderNode[]): void => {
+    for (const node of nodes) {
+      if (node.type !== 'component') continue
+      const comp = node as ComponentNode
+      if (LAYOUT_PRIMITIVES.has(comp.name)) {
+        for (const key of POSTER_SIZE_PROPS) {
+          const px = resolveFontPx(comp.props[key], bodyPx)
+          if (px !== null) out.push(px)
+        }
+      }
+      walk(comp.children ?? [])
+    }
+  }
+  walk(parseComponents(markdown))
+  return out
+}
+
+/**
  * 发布前的确定性评审：
- * - 层级：h1/h2 与正文字号比（< 2.0 / 1.5 警告——微信移动端层级模糊）
- * - 组件堆砌：类型数 > 6 警告
- * - 组件密度：每千字 > 4 次警告
+ * - 层级：版面大字与正文字号比（< 2.0 / 1.5 警告——微信移动端层级模糊）。
+ *   取「主题 h1/h2」与「版式原语里的大字」里**最高的那个** —— 海报的层级在版面里，不在 Markdown 标题标签上。
+ * - 组件堆砌：**内容组件**类型数 > 6 警告（版式原语不算：它们是在搭版面）
+ * - 组件密度：每千字**内容组件** > 4 次警告
  * - 独特性：主题与全部预置主题相同 → 提示缺品牌感
  */
 export function reviewArticle(markdown: string, theme: Theme, opts?: { presetThemes?: Theme[] }): ReviewArticleResult {
   const issues: ReviewIssue[] = []
   const t = theme.blocks
-  const bodyPx = parsePx(t.p?.['font-size']) ?? parsePx(theme.tokens.fontSize) ?? 15
-  const h1Px = parsePx(t.h1?.['font-size'])
-  const h2Px = parsePx(t.h2?.['font-size'])
-  const h1Ratio = h1Px ? Number((h1Px / bodyPx).toFixed(2)) : null
-  const h2Ratio = h2Px ? Number((h2Px / bodyPx).toFixed(2)) : null
-  if (h1Ratio !== null && h1Ratio < 2.0) {
-    issues.push({ severity: 'warning', dimension: 'hierarchy', message: `h1 与正文层级比仅 ${h1Ratio}（建议 ≥ 2.0）`, suggestion: '用 tweak_theme 把 h1 font-size 提到正文的 2 倍以上，或缩小正文字号。' })
+  const bodyPx = bodyFontPx(theme)
+  const h1Px = resolveFontPx(t.h1?.['font-size'], bodyPx, theme.tokens)
+  const h2Px = resolveFontPx(t.h2?.['font-size'], bodyPx, theme.tokens)
+  const posterPx = collectPosterTitlePx(markdown, bodyPx)
+  const posterMax = posterPx.length > 0 ? Math.max(...posterPx) : null
+
+  // 层级取「主题标题」与「版面大字」里最高的那个：两者都是「读者第一眼看到的字」。
+  const h1Ratio = ratioOf(h1Px, bodyPx)
+  const h2Ratio = ratioOf(h2Px, bodyPx)
+  const posterRatio = ratioOf(posterMax, bodyPx)
+  const topRatio = Math.max(h1Ratio ?? 0, posterRatio ?? 0) || null
+  if (topRatio !== null && topRatio < 2.0) {
+    issues.push({
+      severity: 'warning',
+      dimension: 'hierarchy',
+      message: posterRatio !== null
+        ? `版面大字与正文层级比仅 ${topRatio}（建议 ≥ 2.0；取自 screen/hero 的 title-size）`
+        : `h1 与正文层级比仅 ${topRatio}（建议 ≥ 2.0）`,
+      suggestion: '把版面大字（screen 的 title-size / hero 标题）或 h1 的 font-size 提到正文的 2 倍以上，或缩小正文字号。',
+    })
   }
-  if (h2Ratio !== null && h2Ratio < 1.5) {
+  // h2 只在「版面没有大字」时才代表第二层级：海报版式的次级层级由 eyebrow/subtitle/字重给出，
+  // 拿 Markdown h2 去要求它 ≥1.5 会误伤 —— 它在那里根本不承担层级。
+  if (h2Ratio !== null && h2Ratio < 1.5 && posterRatio === null) {
     issues.push({ severity: 'warning', dimension: 'hierarchy', message: `h2 与正文层级比仅 ${h2Ratio}（建议 ≥ 1.5）`, suggestion: '用 tweak_theme 把 h2 font-size 提到正文的 1.5 倍左右，并配合颜色/粗细建立层级。' })
   }
 
-  // 组件统计
+  // 组件统计：**版式原语与内容组件分开算**（见 LAYOUT_PRIMITIVES 的说明）。
+  // 用 AST 而不是正则扫源码：代码块里的 `:::` 不该算组件，嵌套层级也不该丢。
   const usage = new Map<string, number>()
-  for (const m of markdown.matchAll(/:::+\s*([a-z][a-z0-9-]*)/g)) {
-    usage.set(m[1]!, (usage.get(m[1]!) ?? 0) + 1)
+  const walkUsage = (nodes: RenderNode[]): void => {
+    for (const node of nodes) {
+      if (node.type !== 'component') continue
+      const comp = node as ComponentNode
+      usage.set(comp.name, (usage.get(comp.name) ?? 0) + 1)
+      walkUsage(comp.children ?? [])
+    }
   }
-  const componentUsage = Array.from(usage.entries())
+  walkUsage(parseComponents(markdown))
+  const allUsage = Array.from(usage.entries())
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count)
-  const typeCount = componentUsage.length
+  const layoutUsage = allUsage.filter((c) => LAYOUT_PRIMITIVES.has(c.name))
+  const contentUsage = allUsage.filter((c) => !LAYOUT_PRIMITIVES.has(c.name))
+
+  const typeCount = contentUsage.length
   const chars = markdown.replace(/\s/g, '').length || 1
-  const totalUses = componentUsage.reduce((s, c) => s + c.count, 0)
+  const totalUses = contentUsage.reduce((s, c) => s + c.count, 0)
   const perKilo = Number(((totalUses / chars) * 1000).toFixed(2))
   if (typeCount > 6) {
-    issues.push({ severity: 'warning', dimension: 'component-density', message: `用了 ${typeCount} 种组件，超过 6 种`, suggestion: '堆砌组件比没有组件更糟：砍到 4~6 种，让同一种组件在全文重复形成节奏。' })
+    issues.push({ severity: 'warning', dimension: 'component-density', message: `用了 ${typeCount} 种内容组件，超过 6 种`, suggestion: '堆砌组件比没有组件更糟：砍到 4~6 种，让同一种组件在全文重复形成节奏（版式原语不算在内）。' })
   }
   if (perKilo > 4) {
-    issues.push({ severity: 'warning', dimension: 'component-density', message: `组件密度 ${perKilo}/千字，偏高`, suggestion: '正文才是主角：合并短段落，减少装饰性组件。' })
+    issues.push({ severity: 'warning', dimension: 'component-density', message: `内容组件密度 ${perKilo}/千字，偏高`, suggestion: '正文才是主角：合并短段落，减少装饰性组件（版式原语不算在内）。' })
   }
 
   // 独特性：与任一预置主题完全一致 → 缺品牌感
@@ -597,10 +717,12 @@ export function reviewArticle(markdown: string, theme: Theme, opts?: { presetThe
 
   return {
     pass: !issues.some((i) => i.severity === 'error'),
-    hierarchy: { h1Ratio, h2Ratio },
-    componentUsage,
+    hierarchy: { h1Ratio, h2Ratio, posterRatio },
+    componentUsage: allUsage,
     componentTypeCount: typeCount,
     componentsPerKiloChar: perKilo,
+    layoutUsage,
+    layoutTypeCount: layoutUsage.length,
     issues,
     qualitativePrompt:
       '请再看一遍 390px 截图完成定性评审，输出三栏清单：Keep（保留的优点）/ Fix（必须改的问题）/ Quick Wins（5 分钟内能做的提升）。' +

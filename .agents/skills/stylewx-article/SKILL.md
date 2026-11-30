@@ -106,7 +106,9 @@ brand_list                  # 有哪些品牌档案？
    - 图形装饰 → 主题 `decorations`（h2 前 § / ◆ 等真实内联元素）+ `:::section-title`（序号章节头）
 5. **收尾签名**：`:::end-card`（品牌署名 + 下期预告 / 关注引导）
 
-组件密度红线不变：类型 3~6 种、总密度 <4/千字，超过会被 review_article 拦。
+组件密度红线不变：**内容组件**类型 3~6 种、总密度 <4/千字，超过会被 review_article 拦。
+版式原语（`bleed` / `screen` / `overlap` / `split` / `col` / `hscroll` / `vtext` / `fold` / `hero`）
+不算在内——它们是在搭版面，不是往正文里塞装饰。
 
 - 如果内置组件覆盖不到某种表达（数据对比条、评分卡、CTA 块…），先 `save_component` 定义它再写正文。
 - 有品牌档案时优先用品牌专属组件；需要新组件时以品牌名为前缀命名并 `brand_save` 更新档案。

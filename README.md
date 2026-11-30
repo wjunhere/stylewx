@@ -38,7 +38,8 @@
   也能用 HTML 模板定义新组件存进本地组件库。
 - **36 套预置主题**（6 套原创 + 10 套社区经典 + 20 套 WeMD 移植），支持保存自定义主题与 LLM 生成主题；
   主题的 blocks 可只写关键项，缺省自动补全。
-- **发布前评审** `review_article`：确定性检查标题/正文层级比、组件堆砌、主题独特性，并给出定性评审框架。
+- **发布前评审** `review_article`：确定性检查版面层级比（含 `screen{title-size}` 这类版面大字）、
+  内容组件堆砌、主题独特性，并给出定性评审框架。版式原语不计入堆砌 —— 它们是在搭版面。
 - **设计由 agent 直出**：agent 产出主题 JSON → 校验落盘；`generate_theme`（烧 LLM）只是无 agent 场景的回退。
 - **微信兼容有据可依**：三档 CSS 白名单经真实草稿 API 实测校准；输出全部内联样式，不依赖
   `<style>` / `<link>` / `class`；动态交互一律用内联 SVG + SMIL（正文禁 JS），读者端真实生效。
@@ -275,7 +276,7 @@ save_article → editorUrl → 人在本地编辑器微调 → brand_learn 记�
 
 几个原语的分工：`render_fragment` 只渲染一段且默认不返回 HTML，逐段迭代不塞满上下文；
 `tweak_theme` 是确定性的，改颜色/字号/圆角不需要重新生成整包主题；
-`review_article` 的确定性部分（层级比 / 组件堆砌 / 独特性）由代码算，定性部分（眯眼测试、AI 感）
+`review_article` 的确定性部分（版面层级比 / 内容组件堆砌 / 独特性）由代码算，定性部分（眯眼测试、AI 感）
 由 agent 基于截图完成。
 
 仓库内置了给 agent 用的 skill：[`.agents/skills/stylewx-article/SKILL.md`](./.agents/skills/stylewx-article/SKILL.md)，
@@ -322,7 +323,7 @@ save_article → editorUrl → 人在本地编辑器微调 → brand_learn 记�
 | `render_fragment` | 只渲染**一段**，返回组件清单/诊断/校验/截图，默认**不返回 HTML** |
 | `render_preview` | 渲染整篇为内联样式 HTML + 校验报告 + 390px 截图 |
 | `validate_article` | 校验微信兼容性，输出结构化报告 |
-| `review_article` | 发布前评审：层级比 / 组件堆砌 / 主题独特性 + 定性评审框架 |
+| `review_article` | 发布前评审：版面层级比 / 内容组件堆砌 / 主题独特性 + 定性评审框架 |
 | `save_component` / `delete_component` | 定义 / 删除自定义富组件（模板保存前做微信校验） |
 
 **发布与交接**

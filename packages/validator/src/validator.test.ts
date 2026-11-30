@@ -266,4 +266,56 @@ describe('排版基线（typography）', () => {
     const r = validateHtml('<section style="font-size:15px"><h1 style="line-height:1.2">标题</h1><p style="line-height:1.75;margin:0 0 16px">正文</p></section>')
     expect(r.issues.filter((i) => i.rule.startsWith('typography-')).length).toBe(0)
   })
+
+  // 版式原语 `flushImages()` 会给「只包一张图的 <p>」清零行高（去掉图片基线下方的缝，§35.5 ②）。
+  // 那几段里一个字都没有，行高对它们没有意义 —— 拿它判「正文密排」是判据错位，
+  // 会把一篇合法的海报稿判成 pass=false。实测来源：§35 / REPORT §2⑧。
+  describe('无文本的段落不参与排版基线判断', () => {
+    const img = '<img src="https://mmbiz.qpic.cn/a.png" alt="x" style="display:block">'
+    // 与真渲染产物逐字一致：`flushImages()` 给只包图的那层 <p> 打的样式
+    // （取自 §35 真文章渲染出的 HTML，不是手造的近似值）。
+    const flushed =
+      'color: #e7e7e7; font-size: 15px; letter-spacing: 0.04em; margin: 0; padding: 0; border: none; border-radius: 0; line-height: 0;'
+
+    it('只包一张图的 <p>（line-height:0）→ 不产生 typography-line-height，pass 仍为 true', () => {
+      const r = validateHtml(`<section style="font-size:15px"><p style="${flushed}">${img}</p></section>`)
+      expect(issuesForRule(r, 'typography-line-height').length).toBe(0)
+      expect(r.issues.filter((i) => i.rule.startsWith('typography-')).length).toBe(0)
+      expect(r.pass).toBe(true)
+    })
+
+    it('图片 + 空 span / 只有 <br> / 只有注释 → 也算无文本（按渲染后的文本内容判，不按子元素）', () => {
+      const cases = [
+        `<p style="${flushed}">${img}<span></span></p>`,
+        `<p style="${flushed}"><span>${img}</span></p>`,
+        `<p style="${flushed}"><br></p>`,
+        `<p style="${flushed}"><!-- 图注待补 --></p>`,
+        `<p style="${flushed}">${img}<br><span> </span></p>`,
+      ]
+      for (const p of cases) {
+        const r = validateHtml(`<section style="font-size:15px">${p}</section>`)
+        expect(issuesForRule(r, 'typography-line-height').length, p).toBe(0)
+      }
+    })
+
+    it('含文字的 <p> 照报（闸门不因此变松：图片 + 文字、空 span 里藏字都要报）', () => {
+      const withText = `<p style="${flushed}">${img}图注</p>`
+      const nested = `<p style="${flushed}"><span>正文</span></p>`
+      for (const p of [withText, nested]) {
+        const r = validateHtml(`<section style="font-size:15px">${p}</section>`)
+        expect(issuesForRule(r, 'typography-line-height')[0]?.severity, p).toBe('error')
+        expect(r.pass).toBe(false)
+      }
+    })
+
+    it('无文本段落不会吞掉别的段的报告：图片段 + 文字段各一，仍只报文字段那条', () => {
+      const r = validateHtml(
+        `<section style="font-size:15px"><p style="${flushed}">${img}</p><p style="line-height:0;margin:0 0 16px">正文</p></section>`,
+      )
+      const hits = issuesForRule(r, 'typography-line-height')
+      expect(hits.length).toBe(1)
+      expect(hits[0]!.severity).toBe('error')
+      expect(hits[0]!.location).toContain('p')
+    })
+  })
 })
