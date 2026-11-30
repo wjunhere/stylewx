@@ -228,7 +228,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'clip', type: 'boolean', description: '是否裁切超出圆角的内容', default: '有 radius 时 true' },
       { name: 'trim', type: 'boolean', description: '是否抵掉最后一块的下外边距（有圆角/描边时容器形成 BFC，边距不再折叠）', default: '同 clip' },
     ],
-    notes: '横向出血有两道边界：贴正文内框（edge=true，Android 已验）与贴屏幕边（edge="screen"，常量待标定）。读者端外层留白不由 CSS 控制。',
+    notes: '横向出血有两道边界：贴正文内框（edge=true，Android 已验）与贴屏幕边（edge="screen" = 主题 pagePadding + 读者端 chrome 22，Android 标定；22px 页边距得 44）。读者端外层留白不由 CSS 控制。',
   },
   {
     name: 'screen',

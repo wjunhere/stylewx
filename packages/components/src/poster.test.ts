@@ -406,7 +406,7 @@ describe('一屏高度与出血边界', () => {
     expect(render(':::screen\n正文\n:::')).not.toContain('transform:')
   })
 
-  it('出血超过当前安全阀时 clamp 并报诊断（不留能写坏页面却没提示的参数）', () => {
+  it('出血超过安全阀时 clamp 并报诊断（不留能写坏页面却没提示的参数）', () => {
     const ctx = makeCtx('24px 28px')
     const html = renderDocument(':::bleed{edge="120"}\n正文\n:::', ctx)
     expect(html).toContain(`margin-left:-${MAX_SAFE_BLEED}px`)
@@ -414,6 +414,9 @@ describe('一屏高度与出血边界', () => {
     const warnings = ctx.diagnostics.filter((d) => d.component === 'bleed')
     expect(warnings).toHaveLength(1)
     expect(warnings[0]?.message).toContain(`超过当前安全阀 ${MAX_SAFE_BLEED}px`)
+    // 诊断要能把人引到「贴边的真值是 44，56 只是阀」，否则读的人会以为 56 是实测上限
+    expect(warnings[0]?.message).toContain('44px')
+    expect(warnings[0]?.message).toContain('§35.15')
   })
 
   it('上限内的出血不告警，输出原值（Android 实测 -32px 仍安全）', () => {
@@ -423,17 +426,28 @@ describe('一屏高度与出血边界', () => {
     expect(ctx.diagnostics).toHaveLength(0)
   })
 
-  it('上限常量对外可读（测试与文档同一份事实）；必须覆盖 -32 与 edge=screen 的量级', () => {
+  it('读者端 chrome = 22（Android / 小米 HyperOS / 微信 Android 客户端，单机单次）', () => {
+    expect(READER_CHROME_PX).toBe(22)
+    // 阶梯容器内边距 22 + chrome 22 = 44：真机上 -44px 那一档刚好贴到屏幕左右两边（§35.15）
+    expect(22 + READER_CHROME_PX).toBe(44)
+  })
+
+  it('44 是贴边的标定值，56 只是阀：两个数不能粘在一起，阀必须留余量', () => {
+    const calibrated = 22 + READER_CHROME_PX // 阶梯标定出来的「贴到屏幕边」出血量
     expect(MAX_SAFE_BLEED).toBe(56)
-    expect(MAX_SAFE_BLEED).toBeGreaterThan(32)
-    // 最宽的水平页边距 28 + chrome 17 = 45，必须在上限内，否则 edge="screen" 会被 clamp
+    expect(MAX_SAFE_BLEED).toBeGreaterThan(calibrated)
+    // 最宽的水平页边距 28 + chrome 22 = 50，必须仍在阀内，否则 edge="screen" 会 clamp 自己的正确值
     expect(MAX_SAFE_BLEED).toBeGreaterThan(28 + READER_CHROME_PX)
   })
 
-  it('edge="screen" = 主题页边距 + 读者端 chrome（常量待标定）', () => {
-    const root = firstOpenTag(render(':::bleed{edge="screen"}\n正文\n:::', '24px 22px'))
-    expect(root).toContain(`margin-left:-${22 + READER_CHROME_PX}px`)
-    expect(root).toContain(`margin-right:-${22 + READER_CHROME_PX}px`)
+  it('edge="screen" = 主题页边距 + chrome；24px 主题得 46，与阶梯的 44 差 2px 是页边距不是 bug', () => {
+    const with22 = firstOpenTag(render(':::bleed{edge="screen"}\n正文\n:::', '30px 22px'))
+    expect(with22).toContain(`margin-left:-${22 + READER_CHROME_PX}px`) // 44，就是阶梯里贴边的那一档
+    expect(with22).toContain(`margin-right:-${22 + READER_CHROME_PX}px`)
+    const with24 = firstOpenTag(render(':::bleed{edge="screen"}\n正文\n:::', '16px 24px'))
+    expect(with24).toContain(`margin-left:-${24 + READER_CHROME_PX}px`) // 46
+    // 2px 的来源：阶梯容器内边距 22 vs 主题 pagePadding 24（§35.15）
+    expect(24 + READER_CHROME_PX - (22 + READER_CHROME_PX)).toBe(2)
   })
 
   it('edge="true" 只到正文内框（比 screen 少一个 chrome 宽度）', () => {
@@ -441,6 +455,19 @@ describe('一屏高度与出血边界', () => {
     const screen = firstOpenTag(render(':::bleed{edge="screen"}\n正文\n:::', '24px 22px'))
     expect(auto).toContain('margin-left:-22px')
     expect(screen).toContain(`margin-left:-${22 + READER_CHROME_PX}px`)
+  })
+
+  it('四个原语共用同一套出血算法（screen / split / hscroll 也能 edge="screen"，不会各写一份）', () => {
+    const cases = [
+      ':::screen{edge="screen"}\n正文\n:::',
+      '::::split{edge="screen"}\n:::col{span="6"}\n左\n:::\n::::',
+      ':::hscroll{scroll="true" edge="screen"}\n![a](https://x/a.jpg)\n![b](https://x/b.jpg)\n:::',
+    ]
+    for (const md of cases) {
+      const root = firstOpenTag(render(md, '16px 24px'))
+      expect(root).toContain(`margin-left:-${24 + READER_CHROME_PX}px`)
+      expect(root).toContain(`margin-right:-${24 + READER_CHROME_PX}px`)
+    }
   })
 })
 

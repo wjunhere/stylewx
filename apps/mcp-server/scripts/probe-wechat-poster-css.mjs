@@ -205,8 +205,13 @@ function vhTrioHtml() {
 /**
  * E. 出血阶梯（v4）：**往下探**。v3 量到 `-32px` 仍贴不到屏幕边，所以这轮从 32 到 56。
  * 主人只需回答两件事：哪一档刚好贴到屏幕边、整页能不能左右晃（§35.14）。
+ * 已回：**-44px 贴边**（= 内边距 22 + chrome 22，§35.15）。
  */
 const LADDER = [32, 36, 40, 44, 48, 52, 56]
+/** 阶梯容器自身的左右内边距：贴边的出血量 = 它 + 读者端 chrome，别在文案里另写一个数。 */
+const LADDER_PAD = 22
+/** 阶梯标出来的「贴到屏幕边」出血量（真机口径，不是心里值；§35.15）。 */
+const LADDER_CALIBRATED = LADDER_PAD + READER_CHROME_PX
 const LADDER_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#3b82f6', '#8b5cf6']
 
 function ladderHtml() {
@@ -219,11 +224,11 @@ function ladderHtml() {
     `<section style="padding:0 16px;font-size:15px;line-height:1.75;color:#333">` +
     `<section style="font-size:17px;font-weight:600;margin:28px 0 4px">E. 出血阶梯（-32…-56）</section>` +
     `<section style="font-size:13px;color:#666;margin-bottom:10px">` +
-    `下面这层的左右内边距 = 22px（相当于主题 pagePadding）。` +
+    `下面这层的左右内边距 = ${LADDER_PAD}px（相当于主题 pagePadding）。` +
     `<br><strong>只看两件事</strong>：① 哪一档刚好贴到屏幕左右两边（差一截也算没贴）；` +
     `② 整页能不能左右晃、右侧有没有被裁 —— 只剩下白边不算问题。</section>` +
     `</section>` +
-    `<section style="padding-left:22px;padding-right:22px;background:#f8fafc">` +
+    `<section style="padding-left:${LADDER_PAD}px;padding-right:${LADDER_PAD}px;background:#f8fafc">` +
     // 参照条：不出血、只用 width:100%，它的两端就是「正文内框的边」
     `<section style="height:24px;margin:0 0 6px;background:#94a3b8">` +
     `<section style="font-size:12px;line-height:24px;color:#fff;text-align:center">参照：width:100%（正文内框，不出血）</section></section>` +
@@ -235,8 +240,8 @@ function ladderHtml() {
 /**
  * E2. 真的用 `edge="screen"` 渲一块（不是手写数字）。
  *
- * 验证组件算出的值（主题页边距 + READER_CHROME_PX）在读者端能不能到屏幕边 ——
- * 到不了就说明 chrome 常量偏小，按 E 段能贴边的档位回填（§35.12）。
+ * 验证组件算出的值（主题页边距 + READER_CHROME_PX）在读者端能不能到屏幕边。
+ * v4 那轮已据此回填 chrome = 22（§35.15）；再跑时它应该贴着屏幕边，差一截就是新的地形。
  */
 function edgeScreenHtml(html, bleed, pagePadding) {
   return (
@@ -244,9 +249,9 @@ function edgeScreenHtml(html, bleed, pagePadding) {
     `<section style="font-size:17px;font-weight:600;margin:28px 0 4px">E2. edge="screen"（组件自己算的出血量）</section>` +
     `<section style="font-size:13px;color:#666;margin-bottom:10px">` +
     `这块由 <code>:::bleed{edge="screen"}</code> 真实渲染，值 = 主题页边距 ${pagePadding} + 读者端 chrome ${READER_CHROME_PX}` +
-    ` = <strong>${bleed}px</strong>（安全阀 ${MAX_SAFE_BLEED}px，常量未标定）。` +
-    `阶梯那层的内边距是 22px（为了好算），所以它俩相差 ${bleed - 22}px 是正常的。` +
-    `如果它也还差一截，说明 chrome 比 ${READER_CHROME_PX}px 宽 —— 告诉我 E 段里能贴边的那一档就行。</section>` +
+    ` = <strong>${bleed}px</strong>（安全阀 ${MAX_SAFE_BLEED}px；贴边标定值 ${LADDER_CALIBRATED}px，§35.15）。` +
+    `阶梯那层的内边距是 ${LADDER_PAD}px，这里是主题页边距 ${pagePadding}px，所以它比阶梯贴边的 ${LADDER_CALIBRATED}px ${bleed >= LADDER_CALIBRATED ? '多' : '少'} ${Math.abs(bleed - LADDER_CALIBRATED)}px —— 页边距的差，不是 bug。` +
+    `它应该和 E 段贴边那一档一样贴着屏幕边；差一截就把 E 段贴边的档位告诉我。</section>` +
     `</section>` +
     html
   )
@@ -410,7 +415,7 @@ async function main() {
     console.log(`  ${cell.unit.padEnd(9)} ${cell.w}×${cell.h}px`)
   }
   console.log(`  → 文档 scrollWidth=${local.data.doc.scrollWidth}px（视口 ${vp.w}px；A 段已用 overflow:hidden 包住，这里的溢出只可能来自阶梯）`)
-  console.log('\n[本地 375×812] 出血阶梯（容器内边距 22px，越界 = left<0 或 right>视口）：')
+  console.log(`\n[本地 375×812] 出血阶梯（容器内边距 ${LADDER_PAD}px，越界 = left<0 或 right>视口）：`)
   for (const bar of local.data.bars) {
     if (!bar) continue
     const spill = bar.left < 0 || bar.right > vp.w

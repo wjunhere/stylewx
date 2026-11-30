@@ -63,24 +63,30 @@ function horizontalPadding(shorthand: string | undefined): number | undefined {
 }
 
 /**
- * 读者端的外层留白（px，**未标定**，TODO）：微信阅读页在正文两侧额外占的宽度。
+ * 读者端的外层留白（px）：微信阅读页在正文两侧**额外**占掉的宽度。
  *
- * 来源：主人 **Android（小米 HyperOS，XWeb 内核）** 实测——阶梯的参照条（不出血）
- * 离屏幕左边约 39pt，其中 22pt 是主题 pagePadding，剩下 ~17pt 就是微信自己的 chrome。
- * 所以想「贴到屏幕边」需要 `pagePadding + 17` 量级的出血。
- * **只有 Android 一个数据点，iOS 未验，两端差异未知**；v4 probe 标定后回填（§35.12 / §35.14）。
+ * **标定值 22**（Android / 小米 HyperOS / 微信 Android 客户端，v4 出血阶梯）：
+ * 阶梯容器自身的左右内边距是 22px，`-44px` 那一档刚好让色条贴到屏幕左右两边
+ * → chrome = 44 − 22 = 22。
+ *
+ * ⚠️ **单机单次标定**：换机型 / 换微信版本都可能偏，**iOS 完全未验**。
+ * 改这个数之前先重跑阶梯（`apps/mcp-server/scripts/probe-wechat-poster-css.mjs`），
+ * 不要按「都是 WebView」推测。记录见 docs/design/poster-layout.md §35.15。
  */
-export const READER_CHROME_PX = 17
+export const READER_CHROME_PX = 22
 
 /**
- * 出血量的安全上限（px）。
+ * 出血量的**安全阀**（px）—— 防误写用，**不是实测上限**。
+ *
+ * 三个数不要混：
+ * - **44** = 「贴到屏幕边」的标定值（阶梯容器 22 + chrome 22，§35.15）；
+ * - **50** = 最宽的水平 pagePadding（28）+ chrome（22），`edge="screen"` 的实际上限；
+ * - **56** = 这个阀，比 44 高两档，只为了让「阀」和「标定值」不粘在一起 ——
+ *   标定值一变，阀不用跟着动。
  *
  * 负外边距只能贴到**我们自己容器**的边：出血量一旦超过正文容器的左右内边距，
  * 内容就开始溢出文章容器 —— 读者端表现是「页面能左右晃 / 右侧被裁」。
- *
- * 这个值目前只是**防止写坏页面**的粗略阀，不是实测上限：
- * **Android** 上 `-32px` 都还没贴到屏幕边（v3 阶梯），所以上限至少 > 32；
- * 现取 v4 阶梯的最大档 56，等主人回报「哪档刚好贴到屏幕边」后回填（§35.12 / §35.14）。
+ * 超过 56 一律 clamp 并报诊断，不留「能写坏页面却没提示」的参数。
  *
  * 注意：这是**水平**内边距的量级。36 套主题里只有 16 套声明了 `pagePadding`，
  * 其水平值只有 `20 / 22 / 24 / 28px` 四档（**最大 28**，见 eastern-notes 的 `24px 28px`）。
@@ -93,7 +99,8 @@ export const MAX_SAFE_BLEED = 56
  *
  * - 缺省 / `false` / `0`：不出血，行为与普通流式块一致（这是默认值，破坏面为零）。
  * - `true` / `auto`：按主题声明的页边距出血，即贴到正文内框的边上（Android 已验：这就是那圈白边）。
- * - `screen`：目标**屏幕边**，值 = 主题 `pagePadding` + `READER_CHROME_PX`（后者未标定）。
+ * - `screen`：目标**屏幕边**，值 = 主题 `pagePadding` + `READER_CHROME_PX`（22，Android 标定）。
+ *   24px 页边距的主题算出来是 46；阶梯标定的 44 用的是 22px 容器，差的那 2px 是页边距，不是 bug（§35.15）。
  * - 数字（`28` / `28px`）：显式指定。用 `:::canvas` 接管了页边距时主题的 pagePadding
  *   不在根节点上，自动值取不到，必须显式给。
  *
@@ -119,7 +126,7 @@ function bleedInset(
     ctx?.diagnostics.push({
       level: 'warning',
       component,
-      message: `出血量 ${resolved}px 超过当前安全阀 ${MAX_SAFE_BLEED}px，已收敛到 ${MAX_SAFE_BLEED}px。这个阀只是防误写的粗略值、不是实测上限；超过它会容易让读者端页面能左右晃（标定见 docs/design/poster-layout.md §35.12）。`,
+      message: `出血量 ${resolved}px 超过当前安全阀 ${MAX_SAFE_BLEED}px，已收敛到 ${MAX_SAFE_BLEED}px。44px 才是「贴到屏幕边」的标定值，56 只是防误写的阀、不是实测上限；再往上容易让读者端页面能左右晃（标定记录见 docs/design/poster-layout.md §35.15）。`,
     })
     return MAX_SAFE_BLEED
   }

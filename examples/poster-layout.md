@@ -51,6 +51,20 @@
 
 参数全表见 `list_components`，取舍与微信实测结论见 `docs/design/poster-layout.md §35`。
 
+## 贴到屏幕边（`edge="screen"`）
+
+```
+:::bleed{edge="screen" gap="0"}
+![满屏图](https://example.com/screen-edge.jpg)
+:::
+```
+
+- `edge="true"`：贴到**正文内框**（主题 pagePadding），Android 已验；
+- `edge="screen"`：贴到**屏幕边** = 主题 pagePadding + 读者端 chrome **22**（Android 标定；22px 页边距得 44，24px 得 46）；
+- 两个数不要混：**44 是「贴边」的标定值**，`MAX_SAFE_BLEED = 56` 只是防误写的阀，超了会 clamp 并报诊断（§35.12）；
+- **单机单次**：22 来自 Android / 小米 HyperOS / 微信 Android 客户端的一次标定，换机型或微信版本会偏，**iOS 未验**（§35.15）。
+- 本地预览会左右各多出 22px：本机没有读者端那圈 chrome，属预期，不是溢出。
+
 ## 横向画廊（`:::hscroll`）
 
 一排图能左右滑，纯 CSS。三层：滚动容器 `inline-block` + `width:100%` + `overflow-x:auto`；
@@ -70,7 +84,7 @@
 - `hint` / `hint-color`：滑动提示文案（静态字，读者端只能靠它知道这排能滑）；
 - `edge`：贴到容器边缘（同 `:::bleed`）；
 - **真机已验证**（Android，§35.10）：v2 的 inline-block 结构滑得动；v1 的 flex 轨道滑不动，已废弃。
-- `edge="screen"`：目标是**屏幕边**（= 主题页边距 + 读者端 chrome，常量待标定）。
+- `edge="screen"`：目标是**屏幕边**（= 主题页边距 + 读者端 chrome **22**，Android 标定；22px 页边距得 44，24px 得 46）。
 
 ## 一屏高度（`fill` / `min-height` / `aspect`）
 

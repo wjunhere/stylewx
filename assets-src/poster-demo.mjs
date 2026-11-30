@@ -8,7 +8,10 @@
  * 产物全在工作区（仓库只放代码，§34）：
  *   配图   $ARTICLES/poster-demo/*.png      （程序生成，无外链）
  *   HTML   $OUT/poster-demo/poster-demo.html
- *   截图   $OUT/poster-demo/poster-demo.png（整页）+ screen-NN.png（逐屏）
+ *   截图   $OUT/poster-demo/poster-demo.png（整页）+ block-NN.png（逐屏）
+ *
+ * 满屏出血（`edge="screen"`）在本机**会**越出视口：本地只有容器内边距，没有读者端那圈 chrome。
+ * 所以溢出分两类报：出血块的越界是预期的，其余才是写坏了（§35.12）。
  *
  * 运行：STYLEWX_WORKSPACE=B:/stylewx-workspace node assets-src/poster-demo.mjs [主题名]
  */
@@ -168,10 +171,32 @@ function textureArt(width, height) {
   }
 }
 
+/** 宽幅出血图：给「铺满屏幕两侧」那一屏用的横条（深底 + 红大圆 + 左侧竖条节奏）。 */
+function bandArt(width, height) {
+  const top = [12, 14, 20]
+  const bottom = [30, 18, 20]
+  const accent = [211, 47, 47]
+  const cx = width * 0.68
+  const cy = height * 0.5
+  const radius = height * 0.62
+  return (x, y) => {
+    let color = mix(top, bottom, y / height)
+    const dist = Math.sqrt((x - cx) ** 2 + (y - cy) ** 2)
+    if (dist < radius) color = mix(color, accent, 0.86)
+    else if (dist < radius + 4) color = mix(color, [255, 236, 232], 0.55)
+    // 左侧竖条：宽度不同也能看出这张图确实被裁到了（不是缩小后居中）
+    if (x < width * 0.34 && x % 90 < 6) color = mix(color, [245, 242, 236], 0.22)
+    // 上下两条细光带
+    for (const ratio of [0.08, 0.92]) if (Math.abs(y - height * ratio) < 2) color = mix(color, [255, 255, 255], 0.4)
+    return color
+  }
+}
+
 function writeImages() {
   mkdirSync(IMAGE_DIR, { recursive: true })
   const images = [
     ['hero.png', 1200, 900, heroArt],
+    ['band.png', 1500, 620, bandArt],
     ['portrait.png', 900, 1100, portraitArt],
     ['texture.png', 900, 900, textureArt],
     ...HUE_ACCENTS.map((_accent, index) => [
@@ -242,6 +267,8 @@ async function main() {
       const screens = [...document.querySelectorAll('[data-swx="screen"]')].map(rect)
       const splits = [...document.querySelectorAll('[data-swx="split"]')].map(rect)
       const cols = [...document.querySelectorAll('[data-swx="col"]')].map(rect)
+      // 根容器的左右内边距（= 主题 pagePadding）：用来把「预期内溢」与「写坏了」分开。
+      const rootPad = Number.parseFloat(getComputedStyle(document.body.firstElementChild).paddingLeft) || 0
       // 滚动容器用「计算样式里 overflow-x 是 auto/scroll」来找 —— v1/v2 层级不同，不写死路径。
       const findScroller = (el) =>
         [...el.querySelectorAll('section')].find((node) => {
@@ -279,9 +306,28 @@ async function main() {
       const overflowing = [...document.querySelectorAll('body *')]
         .filter((el) => !inScroller(el) && el.getBoundingClientRect().right > vw + 0.5)
         .slice(0, 5)
-        .map((el) => `${el.tagName.toLowerCase()}${el.dataset.swx ? `[${el.dataset.swx}]` : ''} right=${Math.round(el.getBoundingClientRect().right)}`)
+        .map((el) => {
+          const right = Math.round(el.getBoundingClientRect().right)
+          // 满屏出血块会把整棵子树一起推出视口，所以要看「最近的负外边距祖先」：
+          // 它多出来的那截 = 出血量 − pagePadding，正好就是读者端 chrome（本机没有这圈留白，
+          // 真机上它正好贴到屏幕边，§35.12）。
+          let bleed = null
+          for (let node = el; node && node !== document.body; node = node.parentElement) {
+            if ((Number.parseFloat(getComputedStyle(node).marginLeft) || 0) < 0) {
+              bleed = node
+              break
+            }
+          }
+          const bleedOver = bleed ? Math.round(-(Number.parseFloat(getComputedStyle(bleed).marginLeft) || 0) - rootPad) : 0
+          return {
+            label: `${el.tagName.toLowerCase()}${el.dataset.swx ? `[${el.dataset.swx}]` : ''}`,
+            over: right - vw,
+            bleedOver,
+            bleedRoot: bleed ? `${bleed.tagName.toLowerCase()}${bleed.dataset.swx ? `[${bleed.dataset.swx}]` : ''}` : null,
+          }        })
       return {
         vw,
+        rootPad,
         scrollWidth: document.documentElement.scrollWidth,
         scrollY: window.scrollY,
         bleeds,
@@ -295,14 +341,20 @@ async function main() {
     })
 
     console.log(`\n── 版面实测（${VIEWPORT_WIDTH}px 视口）──`)
-    console.log(`视口 ${measurements.vw}px，文档 scrollWidth ${measurements.scrollWidth}px，初始 scrollY ${measurements.scrollY}`)
-    measurements.bleeds.forEach((b, i) => console.log(`bleed#${i + 1}: left=${b.left} right=${b.right} width=${b.width}`))
+    const totalOver = measurements.scrollWidth - measurements.vw
+    console.log(
+      `视口 ${measurements.vw}px，文档 scrollWidth ${measurements.scrollWidth}px` +
+        `${totalOver > 0 ? `（+${totalOver}px 就是满屏出血在本机多出的那截）` : ''}，初始 scrollY ${measurements.scrollY}`,
+    )
+    // 满屏出血在本机一定越界（本机没有读者端那圈 chrome）；标出来，别让看日志的人以为写坏了。
+    const spillNote = (left) => (left < 0 ? `  ← 满屏出血：本机左右各越界 ${-left}px（读者端 chrome，真机正好贴边，§35.12）` : '')
+    measurements.bleeds.forEach((b, i) => console.log(`bleed#${i + 1}: left=${b.left} right=${b.right} width=${b.width}${spillNote(b.left)}`))
     measurements.overlaps.forEach((o, i) =>
       console.log(
         `overlap#${i + 1}: top=${o.top}，上一块 bottom=${o.prevBottom} → ${o.prevBottom === null ? '?' : o.prevBottom - o.top > 0 ? `重叠 ${o.prevBottom - o.top}px` : `缝 ${o.top - o.prevBottom}px`}`,
       ),
     )
-    measurements.screens.forEach((s, i) => console.log(`screen#${i + 1}: left=${s.left} right=${s.right} height=${s.bottom - s.top}`))
+    measurements.screens.forEach((s, i) => console.log(`screen#${i + 1}: left=${s.left} right=${s.right} height=${s.bottom - s.top}${spillNote(s.left)}`))
     measurements.splits.forEach((s, i) => console.log(`split#${i + 1}: left=${s.left} width=${s.width}`))
     measurements.cols.forEach((c, i) => console.log(`col#${i + 1}: left=${c.left} width=${c.width}`))
     measurements.hscrolls.forEach((h, i) => {
@@ -315,12 +367,22 @@ async function main() {
           `（最大滑 ${h.maxScroll}px），子项占 ${h.rows} 行，宽高比偏差 ${h.ratios.join(' / ')}`,
       )
     })
-    if (measurements.overflowing.length) {
-      console.log(`横向溢出（>${measurements.vw}px）：`)
-      for (const item of measurements.overflowing) console.log('  -', item)
-    } else {
-      console.log('横向溢出：无')
+    // 溢出的两类要分开：出血块（及其子树）越出本机视口是**预期**（本机没有读者端 chrome），
+    // 其余才是写坏了（§35.12）。混在一行报，会让满屏出血的样板看起来像 bug。
+    const expectedSpill = measurements.overflowing.filter((o) => o.bleedOver > 0 && o.over <= o.bleedOver + 1)
+    const violations = measurements.overflowing.filter((o) => !expectedSpill.includes(o))
+    if (expectedSpill.length) {
+      const roots = [...new Set(expectedSpill.map((o) => o.bleedRoot))].join('、')
+      const spill = Math.max(...expectedSpill.map((o) => o.over))
+      console.log(`满屏出血（本机越界 = 预期）：${expectedSpill.length} 个元素（最外层 ${roots}），最多越界 ${spill}px`)
+      console.log(`  └ 越界 = 读者端 chrome（pagePadding ${measurements.rootPad}px 之外多出来的那截）；`)
+      console.log(`    真机上这截正好被微信的两侧留白吃掉，边界落在屏幕边、不产生横向滚动（§35.12）`)
     }
+    if (violations.length) {
+      console.log(`横向溢出（>${measurements.vw}px，非出血块 → 要查）：`)
+      for (const o of violations) console.log(`  - ${o.label} 越界 ${o.over}px`)
+    }
+    if (!measurements.overflowing.length) console.log('横向溢出：无')
 
     // 层叠顺序：验证重叠块真的盖在上一块上面（命中测试，而不是看 CSS 里写了什么）
     const zCheck = await page.evaluate(() => {
@@ -368,12 +430,31 @@ async function main() {
       })
     }
 
-    // 逐屏截图：一屏一张，方便逐屏判断
+    // 逐屏截图：一屏一张，方便逐屏判断。
+    // 不能用 element.screenshot()：满屏出血块的左边界在 x<0（本机画布之外），
+    // 它在这种元素上会截出一张上下错位的图（实测偏了 scrollIntoView 停下的那个 offset）。
+    // 改成「整页坐标 + clip」：左边最多裁到 0（那戳 22px 本机根本不在画布里）。
     const blocks = await page.$$('[data-swx="screen"], [data-swx="bleed"], [data-swx="split"]')
     for (let i = 0; i < blocks.length; i += 1) {
       const path = join(OUT, `block-${String(i + 1).padStart(2, '0')}.png`)
-      await blocks[i].screenshot({ path })
-      console.log('  逐屏截图', path)
+      const { clip, offCanvasLeft } = await blocks[i].evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const rawLeft = Math.round(r.left + window.scrollX)
+        const left = Math.max(0, rawLeft)
+        const top = Math.round(r.top + window.scrollY)
+        return {
+          // 出血块的左边可能落在 x<0（本机画布之外），那部分物理上截不到，只能裁掉。
+          offCanvasLeft: Math.max(0, -rawLeft),
+          clip: {
+            x: left,
+            y: top,
+            width: Math.round(Math.min(document.documentElement.scrollWidth, r.right + window.scrollX) - left),
+            height: Math.round(Math.min(document.documentElement.scrollHeight, r.bottom + window.scrollY) - top),
+          },
+        }
+      })
+      await page.screenshot({ path, fullPage: true, clip })
+      console.log(`  逐屏截图 ${path}${offCanvasLeft ? `（左侧 ${offCanvasLeft}px 在本机画布之外，截不到）` : ''}`)
     }
   } finally {
     await browser.close()
