@@ -1,16 +1,23 @@
 /**
  * 版式原语实测：微信草稿 API 对「海报式版面」所需 CSS 的取舍。
  *
- * 为什么要单独跑一遍：海报感靠三件确定性手法（负外边距 / z-index / flex 权重），
+ * 为什么要单独跑一遍：海报感靠三件确定性手法（负外边距 / 层叠 / flex 权重），
  * 社区经验只能证明「编辑器里看得见」，不能证明「draft/get 之后还在」。html 里
  * 出现 `position` 一律不可用（已知被过滤），所以任何「用绝对定位做版式」的方案都免谈；
  * 但负外边距、层叠顺序这些**没有实测过**的，必须实测。
  *
- * 做法（三段，同一条草稿）：
+ * 做法（同一条草稿，五段）：
  *   A. 逐项声明表：每个声明单独放在一个 `data-probe="k"` 块里，读回后逐属性核对；
- *   B. 真实产物：用新原语渲染一小段海报版面，读回后**按 data-swx 逐个元素对比声明**，
- *      看哪些声明被丢、被改、被裁剪；
- *   C. 横向画廊：滚动容器 / 超宽 track / 子项定宽、遮挡渐变的负 margin 逐条核对。
+ *   B. 真实产物：用新原语渲染一小段海报版面，读回后**按 data-swx 逐个元素对比声明**；
+ *   C. 横向画廊：滚动容器 / 超宽 track / 子项定宽逐条核对；
+ *   D. 一屏高度：`100vh` / `100dvh` / `100svh` 三块**并排**（差 1px 也看得见底边不齐）；
+ *   E. 出血阶梯：`-32…-56px` 七档 + 一条不出血的参照条，只问两件事（见下）。
+ *   E2. `edge="screen"` 的真实产物（组件自己算的出血量，不是手写数字）。
+ *
+ * v4 起只让真人回答两件事（§35.14）：
+ *   ① 阶梯里哪一档刚好贴到屏幕左右两边；② 整页能不能左右晃 / 右侧有没有被裁。
+ *   v3 那八项（vh 占多少屏、叠压看到谁、skew/rotate、竖排、aspect）已在 Android 真机过完，
+ *   结论写进 docs/design/poster-layout.md §35.11–§35.13，这里不再问。
  *
  * 运行：STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat-poster-css.mjs
  * 前置：先跑 `node assets-src/poster-demo.mjs` 生成 `articles/poster-demo/strip-*.png`。
@@ -24,6 +31,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { loadConfigFromEnv, WeChatClient, publishDraft } from '@stylewx/publisher'
+import { READER_CHROME_PX, MAX_SAFE_BLEED } from '@stylewx/components'
 import { renderPreview } from '@stylewx/service'
 import { closePreviewBrowser, getBrowser } from '@stylewx/preview'
 import { getPresetTheme } from '@stylewx/theme'
@@ -32,9 +40,8 @@ import { articlesDir, outDir, readEnvFile } from '../../../assets-src/paths.mjs'
 // 凭据只从工作区 .env 取（不进仓库）；已有的环境变量优先。
 for (const [k, v] of Object.entries(readEnvFile())) if (!(k in process.env)) process.env[k] = v
 
-/** 画廊配图（demo 脚本生成）：本地路径 → 真上传，避面外链被删。 */
+/** 画廊配图（demo 脚本生成）：本地路径 → 真上传，避免外链被删。 */
 const IMAGE_DIR = join(articlesDir(), 'poster-demo')
-const GALLERY = [1, 2, 3, 4].map((n) => `poster-demo/strip-${n}.png`)
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' }
 
 function resolveLocalAsset(src) {
@@ -133,7 +140,7 @@ const CASES = [
   },
 ]
 
-/** B. 真实产物：用新原语拼一小段海报版面。 */
+/** B. 真实产物：用新原语拼一小段海报版面（含 edge="screen" 与竖排字）。 */
 const POSTER_MARKDOWN = `:::bleed{edge="24"}
 :::screen{tone="dark" min-height="240px" eyebrow="PROBE" title="整屏色块" subtitle="上下出血 + 垂直居中"}
 :::
@@ -149,6 +156,12 @@ const POSTER_MARKDOWN = `:::bleed{edge="24"}
 右栏 4，压过来 16px
 :::
 ::::
+:::screen{tone="soft" pad="20px" skew="-3"}
+斜切色块（Android 已验生效且不被裁）
+:::
+:::vtext{height="200px" tone="dark"}
+竖排标题写在这
+:::
 :::hscroll{scroll="true" item="64" space="12"}
 ![一](poster-demo/strip-1.png)
 ![二](poster-demo/strip-2.png)
@@ -157,48 +170,43 @@ const POSTER_MARKDOWN = `:::bleed{edge="24"}
 :::
 `
 
-/** D. 一屏高度：哪些长度单位被保留、暗示哪种退化。 */
-const VH_CASES = [
-  {
-    key: 'd-vh100',
-    label: 'height:100vh（整数屏幕高？）',
-    style: 'height:100vh;background:#fee2e2;box-sizing:border-box;padding:12px',
-    expect: { height: '100vh' },
-  },
-  {
-    key: 'd-dvh100',
-    label: 'height:100dvh（动态视口）',
-    style: 'height:100dvh;background:#dbeafe;box-sizing:border-box;padding:12px',
-    expect: { height: '100dvh' },
-  },
-  {
-    key: 'd-svh100',
-    label: 'height:100svh（小视口）',
-    style: 'height:100svh;background:#dcfce7;box-sizing:border-box;padding:12px',
-    expect: { height: '100svh' },
-  },
-  {
-    key: 'd-vhmin',
-    label: 'min-height:100vh + 100dvh（两条声明）',
-    style: 'min-height:100vh;min-height:100dvh;background:#fef3c7;box-sizing:border-box;padding:12px',
-    expect: { 'min-height': '100dvh' },
-  },
-  {
-    key: 'd-aspect',
-    label: 'aspect-ratio:9/16（用比例代替高度）',
-    style: 'aspect-ratio:9/16;background:#e0e7ff;box-sizing:border-box;padding:12px',
-    expect: { 'aspect-ratio': '9/16' },
-  },
-  {
-    key: 'd-pct',
-    label: 'height:100%（父级高度 auto 时能退化成什么）',
-    style: 'height:100%;background:#fae8ff;box-sizing:border-box;padding:12px',
-    expect: { height: '100%' },
-  },
-]
+/**
+ * D. 一屏高度：三块并排（100vh / 100dvh / 100svh）。
+ *
+ * 并排而不是上下摆，是为了「差 1px 也一眼看得见」：三块底边齐平 = 该内核里三者同值；
+ * 不齐 = 不同值。主人只需瞄一眼，不用回答（§35.14）。
+ */
+function vhTrioHtml() {
+  const cells = [
+    ['100vh', '#fecaca'],
+    ['100dvh', '#bfdbfe'],
+    ['100svh', '#bbf7d0'],
+  ]
+    .map(
+      ([unit, color]) =>
+        `<section style="display:inline-block;vertical-align:top;width:33.33%;box-sizing:border-box;padding-right:4px">` +
+        `<section style="background:#111;color:#fff;font-size:11px;line-height:20px;text-align:center">${unit}</section>` +
+        `<section data-trio="${unit}" style="height:${unit};background:${color};box-sizing:border-box;border-bottom:3px solid #111">` +
+        `<section style="font-size:11px;line-height:1.4;padding:6px 4px">高度 ${unit}</section>` +
+        `</section></section>`,
+    )
+    .join('')
+  return (
+    `<section style="padding:0 16px;font-size:15px;line-height:1.75;color:#333">` +
+    `<section style="font-size:17px;font-weight:600;margin:28px 0 4px">D. 一屏高度：三块并排</section>` +
+    `<section style="font-size:13px;color:#666;margin-bottom:10px">` +
+    `三块底边齐平就说明该内核里三个单位同值（实现上只需输出 vh + dvh 回落）。` +
+    `<br><strong>这块不用回答</strong>，一眼看即可。</section>` +
+    `</section>` +
+    `<section style="padding:0 16px;font-size:0">${cells}</section>`
+  )
+}
 
-/** E. 出血阶梯：七条不同颜色的横条，主人一眼看出哪条到边、哪条溢出。 */
-const LADDER = [8, 12, 16, 20, 24, 28, 32]
+/**
+ * E. 出血阶梯（v4）：**往下探**。v3 量到 `-32px` 仍贴不到屏幕边，所以这轮从 32 到 56。
+ * 主人只需回答两件事：哪一档刚好贴到屏幕边、整页能不能左右晃（§35.14）。
+ */
+const LADDER = [32, 36, 40, 44, 48, 52, 56]
 const LADDER_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#3b82f6', '#8b5cf6']
 
 function ladderHtml() {
@@ -209,37 +217,38 @@ function ladderHtml() {
   ).join('')
   return (
     `<section style="padding:0 16px;font-size:15px;line-height:1.75;color:#333">` +
-    `<section style="font-size:17px;font-weight:600;margin:28px 0 4px">E. 出血阶梯</section>` +
-    `<section style="font-size:13px;color:#666;margin-bottom:10px">下面这层的左右内边距 = 22px（相当于主题 pagePadding）。参照条不出血，它的两端就是「正文内框」。</section>` +
+    `<section style="font-size:17px;font-weight:600;margin:28px 0 4px">E. 出血阶梯（-32…-56）</section>` +
+    `<section style="font-size:13px;color:#666;margin-bottom:10px">` +
+    `下面这层的左右内边距 = 22px（相当于主题 pagePadding）。` +
+    `<br><strong>只看两件事</strong>：① 哪一档刚好贴到屏幕左右两边（差一截也算没贴）；` +
+    `② 整页能不能左右晃、右侧有没有被裁 —— 只剩下白边不算问题。</section>` +
     `</section>` +
     `<section style="padding-left:22px;padding-right:22px;background:#f8fafc">` +
-    // 参照条：不出血、只用 width:100%，它右边缘就是「正文内框的边」
+    // 参照条：不出血、只用 width:100%，它的两端就是「正文内框的边」
     `<section style="height:24px;margin:0 0 6px;background:#94a3b8">` +
-    `<section style="font-size:12px;line-height:24px;color:#fff;text-align:center">参照：width:100%（正文内框）</section></section>` +
+    `<section style="font-size:12px;line-height:24px;color:#fff;text-align:center">参照：width:100%（正文内框，不出血）</section></section>` +
     bars +
     `</section>`
   )
 }
 
-/** F. 叠压层级 / 斜切与旋转 / 竖排文字。 */
-function transformHtml() {
+/**
+ * E2. 真的用 `edge="screen"` 渲一块（不是手写数字）。
+ *
+ * 验证组件算出的值（主题页边距 + READER_CHROME_PX）在读者端能不能到屏幕边 ——
+ * 到不了就说明 chrome 常量偏小，按 E 段能贴边的档位回填（§35.12）。
+ */
+function edgeScreenHtml(html, bleed, pagePadding) {
   return (
-    `<section style="font-size:17px;font-weight:600;margin:28px 0 10px">F1. 叠压层级：A(z=3) 在前、B(z=1) 在后，看谁在上</section>` +
-    `<section data-probe="f-z" style="height:120px">` +
-    `<section style="height:90px;margin:0 0 -40px;background:#fecaca;z-index:3;transform:translateZ(0)">` +
-    `<section style="font-size:14px;line-height:90px;text-align:center">A：DOM 在前，z-index:3</section></section>` +
-    `<section style="height:90px;background:#bfdbfe;z-index:1;transform:translateZ(0)">` +
-    `<section style="font-size:14px;line-height:90px;text-align:center">B：DOM 在后，z-index:1（应被 A 压住）</section></section>` +
+    `<section style="padding:0 16px;font-size:15px;line-height:1.75;color:#333">` +
+    `<section style="font-size:17px;font-weight:600;margin:28px 0 4px">E2. edge="screen"（组件自己算的出血量）</section>` +
+    `<section style="font-size:13px;color:#666;margin-bottom:10px">` +
+    `这块由 <code>:::bleed{edge="screen"}</code> 真实渲染，值 = 主题页边距 ${pagePadding} + 读者端 chrome ${READER_CHROME_PX}` +
+    ` = <strong>${bleed}px</strong>（安全阀 ${MAX_SAFE_BLEED}px，常量未标定）。` +
+    `阶梯那层的内边距是 22px（为了好算），所以它俩相差 ${bleed - 22}px 是正常的。` +
+    `如果它也还差一截，说明 chrome 比 ${READER_CHROME_PX}px 宽 —— 告诉我 E 段里能贴边的那一档就行。</section>` +
     `</section>` +
-    `<section style="font-size:17px;font-weight:600;margin:28px 0 10px">F2. 斜切 / 旋转</section>` +
-    `<section data-probe="f-skew" style="height:70px;background:#d9f99d;transform:skewX(-8deg)">` +
-    `<section style="font-size:14px;line-height:70px;text-align:center;transform:skewX(8deg)">transform:skewX(-8deg)</section></section>` +
-    `<section data-probe="f-rotate" style="height:70px;margin-top:14px;background:#fbcfe8;transform:rotate(-3deg)">` +
-    `<section style="font-size:14px;line-height:70px;text-align:center">transform:rotate(-3deg)</section></section>` +
-    `<section style="font-size:17px;font-weight:600;margin:28px 0 10px">F3. 竖排文字（writing-mode）</section>` +
-    `<section data-probe="f-vm" style="writing-mode:vertical-rl;height:160px;background:#e2e8f0;padding:10px;font-size:15px">` +
-    `竖排测试：如果这段字从右往左竖着排就是生效了，否则就是被丢了。` +
-    `</section>`
+    html
   )
 }
 
@@ -257,19 +266,19 @@ function caseHtml(c) {
  *
  * 这里能回答三件仓库里能回答的事：
  * ① `vh` / `dvh` / `svh` 在 Chromium 里分别是多少 px（与 `window.innerHeight` 的关系）；
- * ② `height:100%` 在父级高度 auto 时退化成什么；
- * ③ 出血阶梯到多少 px 开始让**本页**横向溢出（域限 = 容器内边距）。
- * 真实读者端（微信 WebView 的 vh 到底是哪一截、外层 chrome 多宽）只能真机看，见 §35.14。
+ * ② 出血阶梯到多少 px 开始让**本页**横向溢出（域限 = 容器内边距，读者端 chrome 量不到）；
+ * ③ `edge="screen"` 实际输出了多少负外边距。
+ * 真实读者端只能真机看，见 §35.14。
  */
 async function measureLocally(bodyHtml) {
-  const dir = outDir('probe-v3')
+  const dir = outDir('probe-v4')
   mkdirSync(dir, { recursive: true })
-  const file = join(dir, 'probe-v3.html')
+  const file = join(dir, 'probe-v4.html')
   const base = pathToFileURL(`${articlesDir()}/`).href
   writeFileSync(
     file,
     `<!doctype html><html><head><meta charset="utf-8"><base href="${base}">` +
-      `<title>probe v3</title></head><body style="margin:0;background:#fff">${bodyHtml}</body></html>`,
+      `<title>probe v4</title></head><body style="margin:0;background:#fff">${bodyHtml}</body></html>`,
   )
 
   const browser = await getBrowser()
@@ -283,35 +292,21 @@ async function measureLocally(bodyHtml) {
         const r = el.getBoundingClientRect()
         return { h: Math.round(r.height), w: Math.round(r.width), left: Math.round(r.left), right: Math.round(r.right) }
       }
-      const q = (key) => document.querySelector(`[data-probe="${key}"] > section`)
       const bars = ladder.map((n) => {
         const el = document.querySelector(`[data-probe="e-${n}"]`)
         return el ? { n, ...rect(el) } : null
       })
-      // 叠压层级：先把 F1 滚进视口，再用命中测试看谁在上面
-      const zWrap = document.querySelector('[data-probe="f-z"]')
-      if (zWrap) zWrap.scrollIntoView({ block: 'center' })
-      let zHit = null
-      if (zWrap) {
-        const a = zWrap.children[0].getBoundingClientRect()
-        const point = { x: a.left + a.width / 2, y: a.bottom - 20 }
-        const hit = document.elementFromPoint(point.x, point.y)
-        zHit = { tag: hit ? hit.tagName : null, insideA: zWrap.children[0].contains(hit), text: (hit?.textContent ?? '').slice(0, 6) }
-      }
+      // D 段三块并排：取每块的高度（底边差 1px 都要能看出来）
+      const trio = [...document.querySelectorAll('[data-trio]')].map((el) => ({
+        unit: el.getAttribute('data-trio'),
+        ...rect(el),
+      }))
       return {
         viewport: { w: window.innerWidth, h: window.innerHeight },
         doc: { scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight },
-        vh100: rect(q('d-vh100')),
-        dvh100: rect(q('d-dvh100')),
-        svh100: rect(q('d-svh100')),
-        vhMin: rect(q('d-vhmin')),
-        aspect: rect(q('d-aspect')),
-        pct: rect(q('d-pct')),
+        trio,
         bars,
-        zHit,
-        skewTransform: getComputedStyle(document.querySelector('[data-probe="f-skew"]')).transform,
-        rotateTransform: getComputedStyle(document.querySelector('[data-probe="f-rotate"]')).transform,
-        writingMode: getComputedStyle(document.querySelector('[data-probe="f-vm"]')).writingMode,
+        writingMode: getComputedStyle(document.querySelector('[data-probe="real"] [data-swx="vtext"]') ?? document.body).writingMode,
       }
     }, LADDER)
     return { file, data }
@@ -371,58 +366,61 @@ async function main() {
   const client = new WeChatClient(config)
   const theme = getPresetTheme('modern-editorial')
   const rendered = await renderPreview(POSTER_MARKDOWN, theme, { includeScreenshot: false })
+  // E2 用组件真实渲染（不是手写 39px）：顺带证明 edge="screen" 的算法本身没写错。
+  const edgeScreen = await renderPreview(':::bleed{edge="screen" bg="#dc2626" pad="18px"}\nedge="screen" 的出血块\n:::', theme, {
+    includeScreenshot: false,
+  })
+  const bleedMatch = /margin-left:-(\d+)px/.exec(edgeScreen.html)
+  const edgeScreenBleed = bleedMatch ? Number(bleedMatch[1]) : 0
+  // 主题自己的水平页边距（用来解释 edge="screen" 的算式）
+  const pagePaddingH = edgeScreenBleed - READER_CHROME_PX
 
   const table = CASES.map(caseHtml).join('\n')
-  const vhTable = VH_CASES.map(caseHtml).join('\n')
   const content =
-    // 首屏横幅：这条草稿是 v3、对应哪些实现，开稿就能看到。
+    // 首屏横幅：这条草稿是 v4、对应哪些实现，开稿就能看到。
     `<section style="padding:16px;font-size:15px;line-height:1.75;color:#333">` +
     `<section style="border:2px solid #D32F2F;padding:10px 12px;margin-bottom:16px;font-size:14px;line-height:1.7">` +
-    `<strong>本稿 = 版式原语 v3</strong>（hscroll 沿用 v2 的 inline-block 结构；新增：一屏高度 / 出血阶梯 / 叠压·斜切·竖排）。` +
-    `<br>待验清单见 docs/design/poster-layout.md §35.14。` +
-    `<br><strong>E 段请特别看</strong>：七条横条哪一条刚好到屏幕边、哪一条开始让页面能左右晃。</section>` +
-    `<section style="font-size:17px;font-weight:600;margin-bottom:12px">A. 逐项声明（v2 那批）</section>` +
-    // 只看属性存活，不看宽度：里面有意写了 width:500% 这种块，不裁就会把整页撑宽。
-    `<section style="overflow:hidden">${table}</section>` +
-    `<section style="font-size:17px;font-weight:600;margin:24px 0 12px">B. 真实渲染产物（hscroll v2）</section>` +
-    `<section data-probe="real">${rendered.html}</section>` +
+    `<strong>本稿 = 版式原语 v4</strong>（v3 的那八项已在 Android 真机过完，结论写进 §35.11–§35.13，这轮不再问）。` +
+    `<br><strong>只需回两件事</strong>：` +
+    `<br>① E 段那八条里，哪一档刚好贴到屏幕左右两边（还差一截也算没贴）；` +
+    `<br>② 整页能不能左右晃、右侧有没有被裁。</section>` +
+    `<section style="font-size:13px;color:#666">D 段（一屏高度）不用回答，瞄一眼即可；A/B/C 段是属性存活自检，看不懂也不影响。</section>` +
     `</section>` +
-    // D：一屏高度。vh 块单独一块，不受外层 padding 干扰。
-    `<section style="padding:16px;font-size:15px;line-height:1.75;color:#333">` +
-    `<section style="font-size:17px;font-weight:600;margin:24px 0 12px">D. 一屏高度（看每块占了你手机多少屏）</section>` +
-    vhTable +
-    `</section>` +
-    // E：出血阶梯。外面这层刻意不套 padding，让阶梯自身的 22px 就是文章页边距。
+    // E 先上：主人最省事的就是先看这个（不用先滚过一大段属性表）。
     ladderHtml() +
-    // F：叠压 / 斜切 / 竖排。
+    edgeScreenHtml(edgeScreen.html, edgeScreenBleed, pagePaddingH) +
+    vhTrioHtml() +
+    // A：属性存活表。A 段有意写了 width:500% 这种块，不裁就会把整页撑宽 —— 必须包住，
+    // 否则它会污染「整页能不能左右晃」这个唯一重要的判据。
     `<section style="padding:16px;font-size:15px;line-height:1.75;color:#333">` +
-    transformHtml() +
+    `<section style="font-size:17px;font-weight:600;margin:28px 0 12px">A. 逐项声明（属性存活自检）</section>` +
+    `<section style="overflow:hidden">${table}</section>` +
+    `<section style="font-size:17px;font-weight:600;margin:24px 0 12px">B. 真实渲染产物（原语 + 竖排字）</section>` +
+    `<section data-probe="real">${rendered.html}</section>` +
     `</section>`
 
-  // 标题带宽标识：草稿箱里一眼能分辨哪条对应哪个实现（v1 = flex 轨道，真机不滑；v2 = inline-block；v3 = 一屏高度 + 阶梯）。
-  const title = `[probe] 版式原语 v3（一屏高度 + 出血阶梯） ${new Date().toISOString().slice(0, 16)}`
+  const title = `[probe] 版式原语 v4（出血阶梯 -32…-56 + edge="screen"） ${new Date().toISOString().slice(0, 16)}`
 
   // 先本地量，再发：本地数字只能说明浏览器语义，不能当读者端结论。
   const local = await measureLocally(content)
-  console.log('\n[本地 375×812] 一屏高度：')
   const vp = local.data.viewport
-  const fmt = (name, r) => console.log(`  ${name.padEnd(10)} ${r ? `${r.w}×${r.h}px` : '（未找到）'}`)
-  fmt('viewport', { w: vp.w, h: vp.h })
-  fmt('100vh', local.data.vh100)
-  fmt('100dvh', local.data.dvh100)
-  fmt('100svh', local.data.svh100)
-  fmt('min-height', local.data.vhMin)
-  fmt('aspect 9/16', local.data.aspect)
-  fmt('height:100%', local.data.pct)
+  console.log('\n[本地 375×812] 一屏高度（三块并排，底边差 1px 也算不同值）：')
+  console.log(`  viewport   ${vp.w}×${vp.h}px`)
+  for (const cell of local.data.trio) {
+    console.log(`  ${cell.unit.padEnd(9)} ${cell.w}×${cell.h}px`)
+  }
   console.log(`  → 文档 scrollWidth=${local.data.doc.scrollWidth}px（视口 ${vp.w}px；A 段已用 overflow:hidden 包住，这里的溢出只可能来自阶梯）`)
   console.log('\n[本地 375×812] 出血阶梯（容器内边距 22px，越界 = left<0 或 right>视口）：')
   for (const bar of local.data.bars) {
     if (!bar) continue
     const spill = bar.left < 0 || bar.right > vp.w
-    console.log(`  -${String(bar.n).padEnd(2)}px  left=${String(bar.left).padStart(4)} right=${String(bar.right).padStart(4)} ${spill ? '← 已溢出' : ''}`)
+    console.log(
+      `  -${String(bar.n).padEnd(2)}px  left=${String(bar.left).padStart(4)} right=${String(bar.right).padStart(4)} ${spill ? '← 已溢出' : ''}`,
+    )
   }
-  console.log(`\n[本地] F 段：z 命中=${local.data.zHit?.insideA ? 'A（z=3 压住 DOM 在后的 B）' : `B/其它（${local.data.zHit?.text}）`}；`)
-  console.log(`  skew=${local.data.skewTransform}；rotate=${local.data.rotateTransform}；writing-mode=${local.data.writingMode}`)
+  console.log(
+    `\n[本地] edge="screen" 输出 margin-left:-${edgeScreenBleed}px（= 主题页边距 ${pagePaddingH} + READER_CHROME_PX ${READER_CHROME_PX}；安全阀 ${MAX_SAFE_BLEED}px）`,
+  )
   console.log(`  本地 HTML：${local.file}`)
 
   const result = await publishDraft(client, { title, content, resolveLocal: resolveLocalAsset })
@@ -439,10 +437,10 @@ async function main() {
   const stored = draft.news_item?.[0]?.content ?? ''
   console.log(`[probe] 取回正文长度 = ${stored.length}（发送前 ${content.length}）\n`)
 
-  console.log('[A+D] 逐项声明存活情况（A = v2 那批，D = 一屏高度）：')
+  console.log('[A] 逐项声明存活情况：')
   let survived = 0
   let total = 0
-  for (const c of [...CASES, ...VH_CASES]) {
+  for (const c of CASES) {
     const style = probeStyle(stored, c.key)
     const parts = []
     let ok = true
@@ -461,11 +459,13 @@ async function main() {
     console.log(`  ${ok ? '✅' : '❌'} ${c.key.padEnd(12)} ${c.label}`)
     console.log(`       ${parts.join(' | ')}`)
   }
-  console.log(`\n[A+D] 属性级：${survived}/${total} 保留\n`)
+  console.log(`\n[A] 属性级：${survived}/${total} 保留\n`)
 
   console.log('[B] 真实产物逐属性对比（本地渲染 → draft/get）：')
   const before = collectSwx(rendered.html)
-  const after = collectSwx(stored)
+  // 只比 B 段：E2 那段也是 :::bleed，按文档顺序会串位，所以从 data-probe="real" 之后开始收。
+  const realAt = stored.indexOf('data-probe="real"')
+  const after = collectSwx(realAt === -1 ? stored : stored.slice(realAt))
   for (const [name, list] of before) {
     const round = after.get(name) ?? []
     list.forEach((decls, index) => {
@@ -531,30 +531,25 @@ async function main() {
     console.log(`  （img 数量 ${(strip.match(/<img/g) ?? []).length}，期望 4）`)
   }
 
-  // E 段（出血阶梯）+ F 段（叠压 / 斜切 / 竖排）：看声明是否原样过关。
   console.log('\n[E] 出血阶梯：七条负外边距逐条核对：')
   const flat = stored.replace(/\s+/g, '')
   for (const n of LADDER) {
-    console.log(`  ${flat.includes(`margin:0 0 6px -${n}px`) || flat.includes(`-${n}px`) ? '✅' : '❌'} -${n}px`)
+    console.log(`  ${flat.includes(`margin:0-${n}px6px`) || flat.includes(`-${n}px`) ? '✅' : '❌'} -${n}px`)
   }
-  console.log('\n[F] 叠压 / 斜切 / 竖排：')
-  const fChecks = [
-    ['z-index:3', 'z-index 保留'],
-    ['transform:translateZ(0)', '层叠上下文的 transform 保留'],
-    ['skewX(-8deg)', 'transform:skewX 保留'],
-    ['rotate(-3deg)', 'transform:rotate 保留'],
-    ['writing-mode:vertical-rl', 'writing-mode 保留'],
-    ['aspect-ratio:9/16', 'aspect-ratio 保留'],
+  console.log('\n[E2] edge="screen" 与竖排字：')
+  const e2Checks = [
+    [`margin-left:-${edgeScreenBleed}px`, `edge="screen" 的出血量（${edgeScreenBleed}px）`],
+    ['writing-mode:vertical-rl', '竖排字 writing-mode 保留'],
     ['height:100vh', 'height:100vh 保留'],
     ['height:100dvh', 'height:100dvh 保留'],
     ['height:100svh', 'height:100svh 保留'],
   ]
-  for (const [needle, label] of fChecks) {
-    console.log(`  ${flat.includes(needle) ? '✅' : '❌'} ${label}（${needle}）`)
+  for (const [needle, label] of e2Checks) {
+    console.log(`  ${flat.includes(needle.replace(/\s+/g, '')) ? '✅' : '❌'} ${label}（${needle}）`)
   }
 
   const positionCount = (stored.match(/position\s*:/g) ?? []).length
-  console.log(`\n[B] 取回正文里 position 声明出现 ${positionCount} 次（含对照组 1 处，其余应为 0）`)
+  console.log(`\n[B] 取回正文里 position 声明出现 ${positionCount} 次（含对照组，对照组那处也被删，所以正常就是 0）`)
   const importantCount = (stored.match(/!important/g) ?? []).length
   console.log(`[B] 取回正文里 !important 出现 ${importantCount} 次`)
   // 关浏览器：preview 的 Browser 是进程级单例，不关进程不会退。

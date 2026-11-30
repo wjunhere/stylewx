@@ -484,6 +484,7 @@ describe('组件样式覆盖（root / * / 语义槽位）', () => {
     split: '::::split{gap="0"}\n:::col{span="6"}\n左\n:::\n:::col{span="4"}\n右\n:::\n::::',
     col: ':::col\n正文\n:::',
     hscroll: ':::hscroll{scroll="true" hint="左右滑动"}\n![一](https://x/1.jpg)\n![二](https://x/2.jpg)\n:::',
+    vtext: ':::vtext{height="200px"}\n竖排标题\n:::',
   }
 
   it('登记表里的每个组件都有覆盖全部部位的测试样本（防止漏测）', () => {

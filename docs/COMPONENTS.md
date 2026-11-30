@@ -56,9 +56,9 @@
 | 负 `margin`（出血/叠压）/ `z-index` / `flex` 权重 / `min-height` / `overflow-x` / 超宽内层宽度 | 保留 | 逐属性实测（`probe-wechat-poster-css.mjs`）：兜值、百分比宽度、`flex:none` 均原样保留；`z-index` 对普通块需配 `transform:translateZ(0)` 才生效。见 [§35](./design/poster-layout.md) |
 | 外链 `<img>`（且未上传素材库） | **被整条删除** | 同一内容只把图换成本地图上传，读回后 `img` 从 0 张变 4 张。正文图片必须走 `publish_draft` 的 relocate（本地/外链 → 素材库 → `mmbiz.qpic.cn`） |
 | 读者端给 `section` 压的 `max-width:100%` | **会夹掉超过 100% 的宽度** | 真机证据：同结构文章必须写 `max-width:1000% !important` 才能横滑；本地 Chromium 与草稿 API 都看不出这条（§35.10）。宽于容器的块（画廊轨道、出血块）因此都要抬 `max-width` |
-| `height:100vh` / `100dvh` / `100svh` / `aspect-ratio` | 保留 | 但「保留」不等于「正好一屏」：`vh` 指的是读者端的布局视口，可能含导航条。详见 [§35.11](./design/poster-layout.md) |
-| `transform: skew / rotate` | 保留 | 本地生效；变换后四角会溢出原盒，不要用在贴边块上（§35.13） |
-| `writing-mode` | 保留 | 草稿 API 保留，但能否竖排**未验**（Android X5 可疑），所以暂不进组件（§35.13） |
+| `height:100vh` / `100dvh` / `100svh` / `aspect-ratio` | 保留 | 但「保留」不等于「正好一屏」：`vh` 指读者端的**布局视口** = 阅读区。**Android 已验：`fill` ≈ 屏幕高度的 80%（= 阅读区）**，`aspect-ratio` 也能生效；iOS 未验。详见 [§35.11](./design/poster-layout.md) |
+| `transform: skew / rotate` | 保留 | **Android 已验生效且不被裁**（`:::screen{skew,rotate}`）；变换后四角会溢出原盒，不要用在贴边块上（§35.13） |
+| `writing-mode` | 保留 | **Android 已验可用**（真机竖排成立），已做成 `:::vtext`；iOS 未验，差异未知（§35.13） |
 | `<img>` / SVG `<image>` 外链 | 会被拦截 | `publish_draft` 会自动下载并上传到素材库，替换为 `mmbiz.qpic.cn` 链接（含 SVG `<image>`） |
 
 因此本组件库的交互全部是**声明式 SVG + SMIL**，不含任何 JavaScript。
@@ -92,6 +92,7 @@
 | `:::overlap` | **版式原语**：纵向叠压，把本块向上收进、压住上一块 |
 | `:::split` | **版式原语**：拼贴容器，把直接子块排成一行 |
 | `:::col` | **版式原语**：拼贴里的一列（`span` 定权重，`pull` 可压进前一列） |
+| `:::vtext` | **版式原语**：竖排文字（`writing-mode: vertical-rl`，字从上往下、行从右往左），适合竖排标题；**Android 已验可用，iOS 未验**（见 [§35.13](./design/poster-layout.md)） |
 | `:::card` | 卡片容器，可设标题、图标、配色、变体 |
 | `:::timeline` | 时间线，每行写 `时间 \| 内容` |
 | `:::steps` | 步骤条，每行写 `标题 \| 说明`，纵向或横向 |

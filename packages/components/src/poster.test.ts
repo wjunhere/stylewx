@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { renderDocument, renderNodes } from './render.js'
-import { MAX_SAFE_BLEED } from './components/poster.js'
+import { MAX_SAFE_BLEED, READER_CHROME_PX } from './components/poster.js'
 import { buildPalette } from './palette.js'
 import { htmlToMarkdown } from './reverse.js'
 import type { ComponentNode, RenderContext } from './types.js'
@@ -392,29 +392,55 @@ describe('一屏高度与出血边界', () => {
     expect(render(':::bleed{fill}\n正文\n:::')).toContain('min-height:100vh;min-height:100dvh')
   })
 
-  it('aspect 用比例算高度（能否替代固定高度见 §35.11）', () => {
+  it('aspect 用比例算高度（Android 已验可用）', () => {
     expect(render(':::screen{aspect="9/16"}\n正文\n:::')).toContain('aspect-ratio:9/16')
   })
 
-  it('出血超过安全上限时 clamp 到 30px 并报诊断（不留能写坏页面却没提示的参数）', () => {
-    const ctx = makeCtx('24px 28px')
-    const html = renderDocument(':::bleed{edge="120"}\n正文\n:::', ctx)
-    expect(html).toContain('margin-left:-30px')
-    expect(html).toContain('margin-right:-30px')
-    const warnings = ctx.diagnostics.filter((d) => d.component === 'bleed')
-    expect(warnings).toHaveLength(1)
-    expect(warnings[0]?.message).toContain('超过安全上限 30px')
+  it('skew / rotate 输出 transform（Android 已验生效；四角会溢出原盒）', () => {
+    expect(render(':::screen{skew="8"}\n正文\n:::')).toContain('transform:skewX(8deg)')
+    expect(render(':::screen{rotate="-3deg"}\n正文\n:::')).toContain('transform:rotate(-3deg)')
+    expect(render(':::screen{skew="8" rotate="-3"}\n正文\n:::')).toContain('transform:skewX(8deg) rotate(-3deg)')
   })
 
-  it('上限内的出血不告警，输出原值', () => {
+  it('不给 skew / rotate 就不输出 transform（默认输出不变）', () => {
+    expect(render(':::screen\n正文\n:::')).not.toContain('transform:')
+  })
+
+  it('出血超过当前安全阀时 clamp 并报诊断（不留能写坏页面却没提示的参数）', () => {
     const ctx = makeCtx('24px 28px')
-    const html = renderDocument(':::bleed{edge="28"}\n正文\n:::', ctx)
-    expect(html).toContain('margin-left:-28px')
+    const html = renderDocument(':::bleed{edge="120"}\n正文\n:::', ctx)
+    expect(html).toContain(`margin-left:-${MAX_SAFE_BLEED}px`)
+    expect(html).toContain(`margin-right:-${MAX_SAFE_BLEED}px`)
+    const warnings = ctx.diagnostics.filter((d) => d.component === 'bleed')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.message).toContain(`超过当前安全阀 ${MAX_SAFE_BLEED}px`)
+  })
+
+  it('上限内的出血不告警，输出原值（Android 实测 -32px 仍安全）', () => {
+    const ctx = makeCtx('24px 28px')
+    const html = renderDocument(':::bleed{edge="32"}\n正文\n:::', ctx)
+    expect(html).toContain('margin-left:-32px')
     expect(ctx.diagnostics).toHaveLength(0)
   })
 
-  it('上限常量对外可读（测试与文档同一份事实）', () => {
-    expect(MAX_SAFE_BLEED).toBe(30)
+  it('上限常量对外可读（测试与文档同一份事实）；必须覆盖 -32 与 edge=screen 的量级', () => {
+    expect(MAX_SAFE_BLEED).toBe(56)
+    expect(MAX_SAFE_BLEED).toBeGreaterThan(32)
+    // 最宽的水平页边距 28 + chrome 17 = 45，必须在上限内，否则 edge="screen" 会被 clamp
+    expect(MAX_SAFE_BLEED).toBeGreaterThan(28 + READER_CHROME_PX)
+  })
+
+  it('edge="screen" = 主题页边距 + 读者端 chrome（常量待标定）', () => {
+    const root = firstOpenTag(render(':::bleed{edge="screen"}\n正文\n:::', '24px 22px'))
+    expect(root).toContain(`margin-left:-${22 + READER_CHROME_PX}px`)
+    expect(root).toContain(`margin-right:-${22 + READER_CHROME_PX}px`)
+  })
+
+  it('edge="true" 只到正文内框（比 screen 少一个 chrome 宽度）', () => {
+    const auto = firstOpenTag(render(':::bleed{edge="true"}\n正文\n:::', '24px 22px'))
+    const screen = firstOpenTag(render(':::bleed{edge="screen"}\n正文\n:::', '24px 22px'))
+    expect(auto).toContain('margin-left:-22px')
+    expect(screen).toContain(`margin-left:-${22 + READER_CHROME_PX}px`)
   })
 })
 
@@ -435,5 +461,49 @@ describe('版式原语：HTML 往返回导', () => {
     expect(back.markdown).toContain(':::screen{')
     expect(back.markdown).toContain('title="标题"')
     expect(back.markdown).toContain('正文')
+  })
+})
+
+describe('vtext：竖排文字（Android 已验 / iOS 未验）', () => {
+  it('输出 writing-mode: vertical-rl（只靠这一条，不用 text-orientation）', () => {
+    const html = render(':::vtext\n竖排标题\n:::')
+    expect(html).toContain('writing-mode:vertical-rl')
+    expect(html).not.toContain('text-orientation')
+  })
+
+  it('height / size / weight / tracking 都能改', () => {
+    const style = firstOpenTag(render(':::vtext{height="300px" size="40px" weight="900" tracking="8px"}\n标题\n:::'))
+    expect(style).toContain('height:300px')
+    expect(style).toContain('font-size:40px')
+    expect(style).toContain('font-weight:900')
+    expect(style).toContain('letter-spacing:8px')
+  })
+
+  it('正文就是文字，HTML 特殊字符被转义（竖排块里不渲染嵌套块级元素）', () => {
+    const html = render(':::vtext\nA & B <script>\n:::')
+    expect(html).toContain('A &amp; B &lt;script&gt;')
+    expect(html).not.toContain('<script>')
+  })
+
+  it('text 参数优先于正文', () => {
+    expect(render(':::vtext{text="用参数"}\n正文\n:::')).toContain('用参数')
+  })
+
+  it('没字时退化成普通容器（不静默吞掉内容）', () => {
+    const html = render(':::vtext\n\n:::')
+    expect(html).not.toContain('writing-mode')
+  })
+
+  it('align=center 用左右 auto 居中；align=left 不留 auto（避免覆盖下外边距）', () => {
+    const center = firstOpenTag(render(':::vtext{align="center"}\n标题\n:::'))
+    expect(center).toContain('margin-left:auto')
+    expect(center).toContain('margin-right:auto')
+    const left = firstOpenTag(render(':::vtext{align="left"}\n标题\n:::'))
+    expect(left).not.toContain('margin-left:auto')
+    expect(left).toContain('margin-bottom:')
+  })
+
+  it('不出现 position（draft API 会整条过滤）', () => {
+    expect(render(':::vtext{height="200px" bg="#111" pad="8px"}\n标题\n:::')).not.toContain('position:')
   })
 })

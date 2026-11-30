@@ -70,6 +70,7 @@
 - `hint` / `hint-color`：滑动提示文案（静态字，读者端只能靠它知道这排能滑）；
 - `edge`：贴到容器边缘（同 `:::bleed`）；
 - **真机已验证**（Android，§35.10）：v2 的 inline-block 结构滑得动；v1 的 flex 轨道滑不动，已废弃。
+- `edge="screen"`：目标是**屏幕边**（= 主题页边距 + 读者端 chrome，常量待标定）。
 
 ## 一屏高度（`fill` / `min-height` / `aspect`）
 
@@ -81,5 +82,24 @@
 - `fill`（或 `fill="screen"`）→ `min-height:100vh` + `100dvh`；`fill="svh"` → `100svh`；
 - `min-height="560px"` → 跨机型稳定的「接近一屏」（在 6.1–6.7 英寸机上约 69–96% 视口）；
 - `aspect="9/16"` → 用宽度反推高度（比例可以代替固定高度）。
-- **误差**：`vh` 是读者端的**布局视口**，可能含导航条，所以「一屏」可能比可见区高 60–100px；
-  `fill` 屏的内容请留垂直余量（居中、别顶到屏底）。详见 `§35.11`。
+- **误差**：`vh` 是读者端的**布局视口** = 阅读区（屏幕扣掉状态栏与微信导航栏），所以「一屏」
+  大约是你手机屏幕高度的 80% —— 这是正常现象，不是算错（Android 已验）。`fill` 屏的内容居中、
+  别顶到屏底即可。详见 `§35.11`。iOS 未验。
+
+## 竖排文字与斜切（`:::vtext` / `screen{skew,rotate}`）
+
+```
+:::screen{tone="dark" skew="-3" pad="40px 24px"}
+斜切的色块
+:::
+
+:::vtext{size="30px" height="240px" align="center" tone="dark"}
+竖排标题写在这
+:::
+```
+
+- `:::vtext` 只靠 `writing-mode: vertical-rl` 一条：中文字默认直立（不需要 `text-orientation`）；
+  英文/数字会被旋转 90°，写标题请用中文。`height` 是「一列能排多长」，必须给。
+- `skew` / `rotate` 输出 `transform: skewX(Ndeg) rotate(Ndeg)`；**变换后四角会溢出原盒，
+  不要用在贴边/出血块上**。
+- 平台：**Android 已验**（竖排成立、斜切生效且不被裁）；**iOS 未验，差异未知**（`§35.13`）。

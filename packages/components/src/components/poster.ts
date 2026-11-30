@@ -63,29 +63,41 @@ function horizontalPadding(shorthand: string | undefined): number | undefined {
 }
 
 /**
+ * 读者端的外层留白（px，**未标定**，TODO）：微信阅读页在正文两侧额外占的宽度。
+ *
+ * 来源：主人 **Android（小米 HyperOS，XWeb 内核）** 实测——阶梯的参照条（不出血）
+ * 离屏幕左边约 39pt，其中 22pt 是主题 pagePadding，剩下 ~17pt 就是微信自己的 chrome。
+ * 所以想「贴到屏幕边」需要 `pagePadding + 17` 量级的出血。
+ * **只有 Android 一个数据点，iOS 未验，两端差异未知**；v4 probe 标定后回填（§35.12 / §35.14）。
+ */
+export const READER_CHROME_PX = 17
+
+/**
  * 出血量的安全上限（px）。
  *
  * 负外边距只能贴到**我们自己容器**的边：出血量一旦超过正文容器的左右内边距，
  * 内容就开始溢出文章容器 —— 读者端表现是「页面能左右晃 / 右侧被裁」。
- * 36 套主题的 `pagePadding` 实测只有 `16px`–`30px` 这几档（最大 30），所以 30 是「有用且不浪费」的上限：
- * 再大也没有哪一套主题需要它，却只会多一分溢出风险。
  *
- * **两点必须分清**（§35.12）：
- * ① 本地上限 = 当前容器的内边距（超过就溢出本页，可测）；
- * ② 读者端能不能容忍超出容器（微信 chrome 可能再吸一部分）—— **未定论**，靠 probe 的阶梯条标定（§35.14）。
+ * 这个值目前只是**防止写坏页面**的粗略阀，不是实测上限：
+ * **Android** 上 `-32px` 都还没贴到屏幕边（v3 阶梯），所以上限至少 > 32；
+ * 现取 v4 阶梯的最大档 56，等主人回报「哪档刚好贴到屏幕边」后回填（§35.12 / §35.14）。
+ *
+ * 注意：这是**水平**内边距的量级。36 套主题里只有 16 套声明了 `pagePadding`，
+ * 其水平值只有 `20 / 22 / 24 / 28px` 四档（**最大 28**，见 eastern-notes 的 `24px 28px`）。
+ * 早先写的「最大 30px」是把 `30px 22px` 里的**垂直**值当成了水平值，已修正。
  */
-export const MAX_SAFE_BLEED = 30
+export const MAX_SAFE_BLEED = 56
 
 /**
  * `edge` 参数 → 左右出血量（px）。
  *
  * - 缺省 / `false` / `0`：不出血，行为与普通流式块一致（这是默认值，破坏面为零）。
- * - `true` / `auto`：按主题声明的页边距出血，即贴到正文内框的边上。
+ * - `true` / `auto`：按主题声明的页边距出血，即贴到正文内框的边上（Android 已验：这就是那圈白边）。
+ * - `screen`：目标**屏幕边**，值 = 主题 `pagePadding` + `READER_CHROME_PX`（后者未标定）。
  * - 数字（`28` / `28px`）：显式指定。用 `:::canvas` 接管了页边距时主题的 pagePadding
  *   不在根节点上，自动值取不到，必须显式给。
  *
  * 超过 `MAX_SAFE_BLEED` 一律 clamp 并报诊断 —— 不留「能写坏页面却没提示」的参数。
- * 只能贴到**我们自己的容器**的边；读者端外层还有它自己的留白，那部分改不动。
  */
 function bleedInset(
   raw: string | undefined,
@@ -96,19 +108,31 @@ function bleedInset(
   if (!raw) return 0
   const v = raw.trim().toLowerCase()
   if (v === 'false' || v === 'none' || v === '0') return 0
+  const pagePadding = horizontalPadding(palette.pagePadding) ?? 0
   const resolved =
     v === 'true' || v === 'auto'
-      ? (horizontalPadding(palette.pagePadding) ?? 0)
-      : Math.abs(pxOf(v) ?? 0)
+      ? pagePadding
+      : v === 'screen'
+        ? pagePadding + READER_CHROME_PX
+        : Math.abs(pxOf(v) ?? 0)
   if (resolved > MAX_SAFE_BLEED) {
     ctx?.diagnostics.push({
       level: 'warning',
       component,
-      message: `出血量 ${resolved}px 超过安全上限 ${MAX_SAFE_BLEED}px，已收敛到 ${MAX_SAFE_BLEED}px。出血只能贴到正文容器的边；再往外推会让读者端页面能左右晃（上限的真机标定见 docs/design/poster-layout.md §35.12）。`,
+      message: `出血量 ${resolved}px 超过当前安全阀 ${MAX_SAFE_BLEED}px，已收敛到 ${MAX_SAFE_BLEED}px。这个阀只是防误写的粗略值、不是实测上限；超过它会容易让读者端页面能左右晃（标定见 docs/design/poster-layout.md §35.12）。`,
     })
     return MAX_SAFE_BLEED
   }
   return resolved
+}
+
+/** `8` / `8deg` / `-3deg` → 8 / 8 / -3；其它单位返回 undefined。 */
+function degOf(raw: string | undefined): number | undefined {
+  if (!raw) return undefined
+  const m = /^(-?\d+(?:\.\d+)?)(?:deg)?$/.exec(raw.trim())
+  if (!m) return undefined
+  const n = Number(m[1])
+  return Number.isFinite(n) ? n : undefined
 }
 
 /**
@@ -337,6 +361,11 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
   const minHeight = prop(p, 'min-height')
   const fill = fillDeclarations(prop(p, 'fill'))
   const aspect = prop(p, 'aspect')
+  // 斜切 / 旋转：**Android 已验**（XWeb）生效且不被裁；iOS 未验（§35.13）。
+  // 代价：变换后的四角会溢出原盒，**不要用在贴边/出血块上**（会让页面能左右晃）。
+  const skew = degOf(prop(p, 'skew'))
+  const rotate = degOf(prop(p, 'rotate'))
+  const transform = [skew ? `skewX(${skew}deg)` : '', rotate ? `rotate(${rotate}deg)` : ''].filter(Boolean).join(' ')
   const align = prop(p, 'align', 'left')
   const valign = prop(p, 'valign', 'center')
   const bg = prop(p, 'bg')
@@ -421,6 +450,7 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
     'min-height': minHeight || undefined,
     // 比例可以代替高度：`aspect="9/16"` 让色块跟着宽度算高（是否被读者端保留见 §35.11）。
     'aspect-ratio': aspect || undefined,
+    transform: transform || undefined,
     'background-color': backgroundColor,
     'background-image': backgroundImage,
     border: variant === 'outline' ? `1px solid ${tone.base}` : undefined,
@@ -725,6 +755,59 @@ function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
   return `<section style="${rootStyle}">${scroller}${hint}</section>`
 }
 
+/**
+ * 竖排文字：`writing-mode: vertical-rl`，一个字一列往下走，从右向左读。
+ *
+ * **Android（小米 HyperOS / XWeb）微信实测可用**；iOS 未验，两端差异未知（§35.13）。
+ *
+ * 只靠 `writing-mode` 一条：中文字在 `vertical-rl` 下默认就是直立的，不需要 `text-orientation`
+ * （那一条在微信白名单里归未验，能不写就不写）。英文/数字会旋转 90°，写竖排标题时用中文。
+ *
+ * 竖排块的高度必须给（`height`，默认 220px）：它是文字「一列能排多长」的边界，
+ * 没它就会按父级高度无限长，或者干脆被内容撑成一条。
+ */
+function renderVtext(node: ComponentNode, ctx: RenderContext): string {
+  const p = node.props
+  const palette = ctx.palette
+  const tone = resolveTone(prop(p, 'tone', 'primary'), palette)
+  const align = prop(p, 'align', 'left')
+
+  // 正文可能是 Markdown：只取纯文本（竖排里再嵌块级元素没有意义，也会把每一列拆散）。
+  // 注意 `prop()` 缺省时返回空串（不是 undefined），所以用 `||` 而不是 `??`。
+  const text = (prop(p, 'text') || node.body)
+    .replace(/\s*\n\s*/g, '\n')
+    .trim()
+
+  // 没字：当普通容器，正文照常渲染（写错时不静默吞掉内容）。
+  if (text === '') {
+    return `<section style="${css({ margin: `0 0 ${prop(p, 'gap', palette.blockGap)}` })}">${layoutBody(node, ctx)}</section>`
+  }
+
+  const blockStyle = css({
+    'writing-mode': 'vertical-rl',
+    height: prop(p, 'height', '220px'),
+    'font-size': prop(p, 'size', '28px'),
+    'font-weight': prop(p, 'weight', '700'),
+    'letter-spacing': prop(p, 'tracking', '4px'),
+    'line-height': '1.5',
+    color: prop(p, 'fg', tone.strong),
+    'background-color': prop(p, 'bg'),
+    padding: prop(p, 'pad'),
+    'border-radius': prop(p, 'radius'),
+    'box-sizing': 'border-box',
+    'white-space': 'pre-wrap',
+    // 竖排块的宽由内容决定，左右 `auto` 才能在行内居中／靠右。
+    'margin-bottom': prop(p, 'gap', palette.blockGap),
+    'margin-left': align === 'left' ? '0' : 'auto',
+    'margin-right': align === 'right' ? '0' : 'auto',
+  })
+
+  return (
+    `<section data-swx-body="1"${ctx.slot('body')} style="${blockStyle}">` +
+    `${escapeHtml(text)}</section>`
+  )
+}
+
 export const posterComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {
   bleed: renderBleed,
   screen: renderScreen,
@@ -732,4 +815,5 @@ export const posterComponents: Record<string, (node: ComponentNode, ctx: RenderC
   split: renderSplit,
   col: renderCol,
   hscroll: renderHscroll,
+  vtext: renderVtext,
 }

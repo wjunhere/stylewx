@@ -102,7 +102,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'radius', type: 'css 长度', description: '图片圆角（不要写在滚动容器上）', default: '主题小圆角' },
       { name: 'hint', type: 'text', description: '滑动提示文案；hint=false 关掉', default: '左右滑动查看' },
       { name: 'hint-color', type: '颜色', description: '提示文案颜色（深色块里要传）', default: '主题弱文本色' },
-      { name: 'edge', type: 'boolean | number', description: '是否左右出血到容器边缘（同 :::bleed）', default: 'false' },
+      { name: 'edge', type: 'boolean | screen | number', description: '是否左右出血到容器边缘（同 :::bleed）', default: 'false' },
     ],
     notes:
       '结构逐字对照一篇**真机确认可滑**的已发布文章（docs/design/poster-layout.md §35.10）：' +
@@ -217,8 +217,8 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
 ![整幅图](https://example.com/full.jpg)
 :::`,
     props: [
-      { name: 'edge', type: 'boolean | number', description: '是否贴到容器边缘（左右出血）：true=按主题页边距出血，也可直接给像素数（超过 30px 自动收敛并告警）', default: 'false' },
-      { name: 'fill', type: 'boolean | screen | svh', description: '一屏高度：输出 min-height:100vh + 100dvh（真机误差见 §35.11）', default: 'false' },
+      { name: 'edge', type: 'boolean | screen | number', description: '出血：true=贴到正文内框（主题页边距）；screen=贴到屏幕边（页边距 + 读者端 chrome，见 §35.12）；数字=显式像素，超上限自动收敛并告警', default: 'false' },
+      { name: 'fill', type: 'boolean | screen | svh', description: '一屏高度：输出 min-height:100vh + 100dvh（Android 已验：≈阅读区高度，见 §35.11；iOS 未验）', default: 'false' },
       { name: 'pad', type: 'css 长度', description: '容器内边距（默认 0 —— 它就是「去内边距」的容器）', default: '0' },
       { name: 'gap', type: 'css 长度', description: '容器下外边距', default: '主题块间距' },
       { name: 'radius', type: 'css 长度', description: '圆角', default: '0' },
@@ -228,7 +228,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'clip', type: 'boolean', description: '是否裁切超出圆角的内容', default: '有 radius 时 true' },
       { name: 'trim', type: 'boolean', description: '是否抵掉最后一块的下外边距（有圆角/描边时容器形成 BFC，边距不再折叠）', default: '同 clip' },
     ],
-    notes: '横向出血只能贴到**我们自己容器**的边；微信读者端外层的留白不由 CSS 控制。',
+    notes: '横向出血有两道边界：贴正文内框（edge=true，Android 已验）与贴屏幕边（edge="screen"，常量待标定）。读者端外层留白不由 CSS 控制。',
   },
   {
     name: 'screen',
@@ -243,11 +243,13 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'fg', type: '颜色', description: '显式字色' },
       { name: 'pad', type: 'css 简写', description: '内边距', default: '44px 26px' },
       { name: 'min-height', type: 'css 长度', description: '最小高度（配合 valign=center 可做整屏构图）' },
-      { name: 'fill', type: 'boolean | screen | svh', description: '一屏高度：输出 min-height:100vh + 100dvh，与 min-height 同时给时它生效（真机误差见 §35.11）', default: 'false' },
-      { name: 'aspect', type: '比例', description: '用比例算高度（如 9/16）；能否替代固定高度见 §35.11' },
+      { name: 'fill', type: 'boolean | screen | svh', description: '一屏高度：输出 min-height:100vh + 100dvh，与 min-height 同时给时它生效（Android 已验：≈阅读区高度，见 §35.11）', default: 'false' },
+      { name: 'aspect', type: '比例', description: '用比例算高度（如 9/16）；Android 已验能生效（§35.11）' },
+      { name: 'skew', type: 'number', description: '斜切角度（deg）：skewX；Android 已验生效且不被裁 —— 四角会溢出原盒，别用在贴边块上（§35.13）' },
+      { name: 'rotate', type: 'number', description: '旋转角度（deg）；代价同上' },
       { name: 'align', type: 'left | center | right', description: '水平对齐', default: 'left' },
       { name: 'valign', type: 'center | start', description: '垂直方向：居中 / 靠上', default: 'center' },
-      { name: 'edge', type: 'boolean | number', description: '是否左右出血到容器边缘（超过 30px 自动收敛并告警）', default: 'false' },
+      { name: 'edge', type: 'boolean | screen | number', description: '是否左右出血到容器边缘（超过当前安全阀自动收敛并告警）', default: 'false' },
       { name: 'radius', type: 'css 长度', description: '圆角', default: '0' },
       { name: 'gap', type: 'css 长度', description: '下外边距（两屏相连时给 0）', default: '主题块间距' },
       { name: 'eyebrow', type: 'text', description: '眉标（小字、大字距）' },
@@ -382,7 +384,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'align', type: 'stretch | center | start | end', description: '纵向对齐', default: 'stretch' },
       { name: 'dir', type: 'row | column', description: '横向并排 / 纵向堆叠', default: 'row' },
       { name: 'wrap', type: 'boolean', description: '是否换行', default: 'false' },
-      { name: 'edge', type: 'boolean | number', description: '容器本身是否左右出血（超过 30px 自动收敛并告警）', default: 'false' },
+      { name: 'edge', type: 'boolean | screen | number', description: '容器本身是否左右出血（超过当前安全阀自动收敛并告警）', default: 'false' },
     ],
     notes: '比例写在列上（:::col{span}），不在容器上 —— 容器不需要知道有几列、谁占多少。',
   },
@@ -407,6 +409,32 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'valign', type: 'center | end', description: '内容纵向对齐' },
     ],
     notes: '不在 :::split 里时它就是普通块（flex 声明对非 flex 项无效），可以随便套。',
+  },
+  {
+    name: 'vtext',
+    category: 'structure',
+    summary: '竖排文字：字从上往下、行从右往左（writing-mode: vertical-rl），适合做竖排标题／书脊名。',
+    example: `:::vtext{size="30px" height="240px" align="center" tone="dark"}
+一行竖着的标题
+:::`,
+    props: [
+      { name: 'size', type: 'css 长度', description: '字号', default: '28px' },
+      { name: 'height', type: 'css 长度', description: '一列能排多长（不给就按父级无限长）', default: '220px' },
+      { name: 'weight', type: 'number', description: '字重', default: '700' },
+      { name: 'tracking', type: 'css 长度', description: '字间距（竖排里是「列距」）', default: '4px' },
+      { name: 'tone', type: TONE_CHOICES, description: '字色来源', default: 'primary' },
+      { name: 'fg', type: '颜色', description: '直接指定字色（优先于 tone）' },
+      { name: 'bg', type: '颜色', description: '底色' },
+      { name: 'pad', type: 'css 简写', description: '内边距' },
+      { name: 'radius', type: 'css 长度', description: '圆角' },
+      { name: 'align', type: 'left | center | right', description: '块在父级里的水平位置', default: 'left' },
+      { name: 'gap', type: 'css 长度', description: '下外边距', default: '主题块间距' },
+      { name: 'text', type: 'text', description: '文字（不给就用正文；只取纯文本，块级元素会把列拆散）' },
+    ],
+    notes:
+      '**平台：Android（小米 HyperOS / XWeb）微信实测可用；iOS 未验，两端差异未知**（docs/design/poster-layout.md §35.13）。' +
+      '只靠 `writing-mode: vertical-rl` 一条：中文默认直立，不需要 `text-orientation`（该属性在微信白名单里未验）。' +
+      '英文/数字会被旋转 90°，写标题用中文。',
   },
 
   // ---------------- 装饰 ----------------
@@ -649,6 +677,7 @@ export const COMPONENT_SLOTS: Record<string, string[]> = {
   split: ['root', '*', 'body'],
   col: ['root', '*', 'body'],
   hscroll: ['root', '*', 'body', 'hint'],
+  vtext: ['root', '*', 'body'],
 }
 
 /** 取某组件支持的寻址键；未登记则返回通用的 root / *。 */
