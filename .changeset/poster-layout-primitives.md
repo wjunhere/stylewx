@@ -1,5 +1,5 @@
 ---
-"@stylewx/components": minor
+"@stylewx/components": patch
 "@stylewx/core": patch
 "@stylewx/theme": patch
 "@stylewx/validator": patch
