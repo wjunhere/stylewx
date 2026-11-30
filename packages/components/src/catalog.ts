@@ -68,7 +68,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'width', type: 'full | inset | 百分比', description: '图片宽度', default: 'full' },
       { name: 'href', type: 'url', description: '点击跳转链接' },
       { name: 'tone', type: 'dark | light', description: '仅当 caption-position="overlay" 时生效：贴底图注条用深底白字还是浅底', default: 'light' },
-      { name: 'aspect', type: '比例', description: '图片比例（如 9/16、4/3、1）：海报的节奏由比例决定；**不给就按原图**，不输出比例声明' },
+      { name: 'aspect', type: '比例', description: '图片比例（如 9/16、4/3、1）：海报的节奏由比例决定；**不给就按原图**，不输出比例声明；**Android 已验**能按比例裁切而不压扁（单机单次，iOS 未验，§35.17）' },
       { name: 'fit', type: 'cover | contain', description: '有了 aspect 后图怎么填：cover=填满并裁切，contain=完整显示、留底色；不给 aspect 时无效果', default: 'cover' },
     ],
     notes:
@@ -468,7 +468,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       '滚动容器与 `:::hscroll` v2 同构（inline-block + width:100% + vertical-align:top），overflow-x/y 必须成对给；' +
       '**滚动容器上不要加 border-radius**（会把内容按圆角裁掉，想要圆角就套一层 `:::bleed{radius}`）。' +
       '渐隐层是兄弟层 + 负 margin-top + transform:translateZ(0)，不用 position。' +
-      '真机待验：能不能用手指在框内滑动、底部那条渐隐是否拦住了触摸（docs/design/poster-layout.md §35.17）。',
+      '**平台：Android 已验**（小米 HyperOS / 微信 Android 客户端，单机单次）：手指在框内能上滑到底、底部渐隐层没拦住触摸；iOS 未验（docs/design/poster-layout.md §35.17）。',
   },
   {
     name: 'hero',
@@ -499,7 +499,8 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       '`position` 被草稿 API 整条过滤，所以「字压图上」不是定位，而是 **background-image + background-size:cover 的容器 + 普通子节点**：文字仍可搜、可选中、可改。' +
       '压暗层是多层背景的第一层 —— CSS 里**第一层画在最上面**，把 url 写在前头等于把压暗层藏到图后面（v5 probe 两种层序并排验过）。' +
       '缺图时退化成纯色块屏（同 `:::screen`），不留空白。' +
-      '背景图 URL 由 publisher 的 relocate 一并搬运（它既改 `<img src>` 也改 `background-image:url(...)`）；搬不到就是整块不显示。',
+      '背景图 URL 由 publisher 的 relocate 一并搬运（它既改 `<img src>` 也改 `background-image:url(...)`）；搬不到就是整块不显示。' +
+      '**平台：Android 已验**（单机单次，小米 HyperOS / 微信 Android 客户端）：白字压在图上看得清、压暗层正常显示；iOS 未验（§35.17）。',
   },
 
   // ---------------- 装饰 ----------------

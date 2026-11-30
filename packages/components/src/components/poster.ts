@@ -874,8 +874,9 @@ const FOLD_FADE_PX = 56
  * 退化：不给 `height` → 正常流式展开，**一条 `overflow` 都不输出**。
  * 折叠高度是**显式声明**的，和 `hscroll{scroll}` 是同一条规矩。
  *
- * 边界：`overflow-y:auto` 能不能真的用手指滑、`pointer-events:none` 会不会被过滤，
- * 本仓库只能验「属性存活 + 本地几何」，真机待验（§35.17）。
+ * 平台：**Android 已验**（小米 HyperOS / 微信 Android 客户端，单机单次，2026-11-30）——
+ * 手指在框内能上滑到底，渐隐层没拦住触摸，`overflow-y:auto` 与 `pointer-events:none` 都按预期工作。
+ * 本仓库只能验「属性存活 + 本地几何」，**iOS 未验**（§35.17）。
  */
 function renderFold(node: ComponentNode, ctx: RenderContext): string {
   const p = node.props
@@ -980,6 +981,8 @@ function foldFadeLayer(raw: string | undefined, color: string): string {
  * 图片 URL 由 publisher 的 relocate 搬运：它既改 `<img src>`，也改 `background-image` 里的
  * `url(...)`（§35.16 ④）。漏掉这条，背景图在读者端**整块不显示**（外链被微信清洗），
  * 而草稿 API 回读一切正常 —— 属于「本地全绿、真机白板」那一类，所以做成了管线里的硬要求。
+ *
+ * 平台：**Android 已验**（单机单次，2026-11-30）：白字压在图上看得清、压暗层正常显示；iOS 未验（§35.17）。
  */
 function renderHero(node: ComponentNode, ctx: RenderContext): string {
   const p = node.props

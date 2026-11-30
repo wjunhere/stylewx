@@ -62,6 +62,8 @@ function renderImage(node: ComponentNode, ctx: RenderContext): string {
    * - B 不依赖 `object-fit`，但会丢 `alt` 与点击预览，而且 `background-image` 里的 URL
    *   必须额外走 relocate 搬运 —— 搬不到就是**整块不显示**（比变形更难发现）。
    *
+   * 真机：**Android 已验**（单机单次，2026-11-30，§35.17）——9:16 下 900×1100 的原图**被裁**、不是压扁；iOS 未验。
+   *
    * 退化：不给 `aspect` → 一行比例声明都不输出，行为与加这个参数之前完全一致。
    */
   const aspectRaw = prop(p, 'aspect')
