@@ -534,3 +534,186 @@ describe('vtext：竖排文字（Android 已验 / iOS 未验）', () => {
     expect(render(':::vtext{height="200px" bg="#111" pad="8px"}\n标题\n:::')).not.toContain('position:')
   })
 })
+
+describe('fold：竖向折叠（固定高度 + overflow-y + 底边渐隐）', () => {
+  /** 取滚动容器（带 data-swx-body 的那层）的样式串。 */
+  const scrollerStyle = (html: string): string =>
+    /<section data-swx-body="1"[^>]*style="([^"]*)"/.exec(html)?.[1] ?? ''
+
+  it('不给 height：正常流式展开，一条 overflow 都不输出（与引进来之前一致）', () => {
+    const html = render(':::fold\n正文第一段\n\n正文第二段\n:::')
+    expect(html).not.toContain('overflow')
+    expect(html).not.toContain('linear-gradient')
+    expect(html).not.toContain('向上滑动查看')
+    expect(html).toContain('正文第一段')
+  })
+
+  it('height 生效：滚动容器与 hscroll v2 同构（inline-block + width:100% + vertical-align:top）', () => {
+    const style = scrollerStyle(render(':::fold{height="200px"}\n正文\n:::'))
+    expect(style).toContain('display:inline-block')
+    expect(style).toContain('width:100%')
+    expect(style).toContain('vertical-align:top')
+    expect(style).toContain('height:200px')
+    expect(style).toContain('box-sizing:border-box')
+  })
+
+  it('overflow 成对给：-y:auto 与 -x:hidden 同时出现（只给一个会被补出横向滚动条）', () => {
+    const style = scrollerStyle(render(':::fold{height="180"}\n正文\n:::'))
+    expect(style).toContain('overflow-y:auto')
+    expect(style).toContain('overflow-x:hidden')
+  })
+
+  it('滚动容器上不放 border-radius / 内边距（会跟着内容被滚动视口裁掉）', () => {
+    const style = scrollerStyle(render(':::fold{height="180px" bg="#f5f5f5"}\n正文\n:::'))
+    expect(style).not.toContain('border-radius')
+    expect(style).not.toContain('padding')
+  })
+
+  it('渐隐层是兄弟层：height 与负 margin-top 是同一个值，且抬层叠上下文、不吃触摸', () => {
+    const html = render(':::fold{height="200px" fade="48"}\n正文\n:::')
+    const fade = /<section style="height:48px;margin-top:-48px;([^"]*)">/.exec(html)?.[1] ?? ''
+    expect(fade).toContain('background-image:linear-gradient')
+    expect(fade).toContain('transform:translateZ(0)')
+    expect(fade).toContain('pointer-events:none')
+  })
+
+  it('渐隐默认 56px，fade=false 关掉，fade-color / bg 决定渐隐到哪个色', () => {
+    expect(render(':::fold{height="200px"}\n正文\n:::')).toContain('height:56px;margin-top:-56px')
+    expect(render(':::fold{height="200px" fade="false"}\n正文\n:::')).not.toContain('linear-gradient')
+    // 给了 bg 就跟着 bg 渐隐（否则深底上会渐出灰白）
+    expect(render(':::fold{height="200px" bg="#101014"}\n正文\n:::')).toContain('#101014')
+    expect(render(':::fold{height="200px" fade-color="#ff0000"}\n正文\n:::')).toContain('#ff0000')
+  })
+
+  it('提示文案默认显示、可以自定义、可以关掉、颜色可改', () => {
+    expect(render(':::fold{height="200px"}\n正文\n:::')).toContain('向上滑动查看')
+    expect(render(':::fold{height="200px" hint="继续上滑"}\n正文\n:::')).toContain('继续上滑')
+    expect(render(':::fold{height="200px" hint="false"}\n正文\n:::')).not.toContain('向上滑动查看')
+    expect(render(':::fold{height="200px" hint-color="#abcdef"}\n正文\n:::')).toContain('color:#abcdef')
+  })
+
+  it('不产生任何 position 声明（渐隐层靠负外边距叠上去，不是蒙层）', () => {
+    expect(render(':::fold{height="200px" bg="#eee" fade="40"}\n正文\n:::')).not.toContain('position')
+  })
+
+  it('height 写歪了：退化成普通流式并报诊断（不静默截成 0 高）', () => {
+    const ctx = makeCtx()
+    const html = renderDocument(':::fold{height="很高"}\n正文\n:::', ctx)
+    expect(html).not.toContain('overflow')
+    const warnings = ctx.diagnostics.filter((d) => d.component === 'fold')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.message).toContain('很高')
+  })
+
+  it('正文里能嵌嵌套组件（长名单 / 任意 Markdown 都行）', () => {
+    const html = render('::::fold{height="200px"}\n:::card{title="主创"}\n导演\n:::\n::::')
+    expect(html).toContain('data-swx="card"')
+    expect(html).toContain('overflow-y:auto')
+  })
+
+  it('空正文不输出空壳（不留一段空白高度）', () => {
+    expect(render(':::fold{height="200px"}\n\n:::').trim()).toBe('')
+  })
+
+  it('能往返回导为 :::fold（正文按 raw 保存）', () => {
+    const back = htmlToMarkdown(render(':::fold{height="200px" hint="上滑"}\n第一段\n\n第二段\n:::'))
+    expect(back.components[0]?.name).toBe('fold')
+    expect(back.markdown).toContain(':::fold')
+    expect(back.markdown).toContain('height=200px')
+    expect(back.markdown).toContain('第二段')
+  })
+})
+
+describe('hero：图上叠字（背景图 + 正常流文字，不用 position）', () => {
+  const rootStyle = (html: string): string => firstOpenTag(html)
+
+  it('不给图：退化成纯色块屏，不留空白也不叠压暗层', () => {
+    const html = render(':::hero{tone="dark"}\n文字\n:::')
+    const style = rootStyle(html)
+    expect(style).toContain('background-color:#2b2f36')
+    expect(style).toContain('color:#ffffff')
+    expect(style).not.toContain('url(')
+    expect(style).not.toContain('linear-gradient')
+  })
+
+  it('有图：压暗层（linear-gradient）必须排在 url 前面 —— CSS 里第一层画在最上面', () => {
+    const style = rootStyle(render(':::hero{image="https://x/a.jpg"}\n文字\n:::'))
+    const gradientAt = style.indexOf('linear-gradient')
+    const urlAt = style.indexOf('url(')
+    expect(gradientAt).toBeGreaterThan(-1)
+    expect(urlAt).toBeGreaterThan(-1)
+    expect(gradientAt).toBeLessThan(urlAt)
+    // 铺放参数不能漏：少了 cover 背景图会平铺成四宫格
+    expect(style).toContain('background-size:cover')
+    expect(style).toContain('background-position:center')
+  })
+
+  it('style 值里不放引号：`url(...)` 不加引号（带引号的背景图会让微信清空整条 style，v5 实测）', () => {
+    const html = render(':::hero{image="https://x/a b.jpg"}\n文字\n:::')
+    const styleValue = /style="([^"]*)"/.exec(html)?.[1] ?? ''
+    expect(styleValue).not.toContain("'")
+    // 双引号只允许出现在属性分界上，值里一个都不能有（空格已转成 %20）
+    expect(styleValue).toContain('url(https://x/a%20b.jpg)')
+    expect(styleValue).not.toContain('&#x22;')
+  })
+
+  it('scrim 控制压暗强度；scrim=0 时干脆不出压暗层', () => {
+    const dark = rootStyle(render(':::hero{image="https://x/a.jpg" scrim="0.6"}\n文字\n:::'))
+    expect(dark).toContain('rgba(0,0,0,0.6)')
+    const none = rootStyle(render(':::hero{image="https://x/a.jpg" scrim="0"}\n文字\n:::'))
+    expect(none).not.toContain('linear-gradient')
+    expect(none).toContain('url(')
+  })
+
+  it('align 用 flex 对齐实现（start / center / end），不是 position', () => {
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg" align="start"}\n文字\n:::'))).toContain('justify-content:flex-start')
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg" align="center"}\n文字\n:::'))).toContain('justify-content:center')
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg" align="end"}\n文字\n:::'))).toContain('justify-content:flex-end')
+    // 不能只查 'position'：background-position 本身就含这个词
+    expect(render(':::hero{image="https://x/a.jpg" align="end"}\n文字\n:::')).not.toMatch(/(?:^|[;\s])position:/)
+  })
+
+  it('height 输出 min-height（文字多了宁可整块变高，也不裁字），aspect 用比例', () => {
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg" height="420"}\n文字\n:::'))).toContain('min-height:420px')
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg" aspect="16/9"}\n文字\n:::'))).toContain('aspect-ratio:16/9')
+  })
+
+  it('比例写歪了：忽略比例并报诊断，不猜一个占位比例', () => {
+    const ctx = makeCtx()
+    const html = renderDocument(':::hero{image="https://x/a.jpg" aspect="宽扁"}\n文字\n:::', ctx)
+    expect(html).not.toContain('aspect-ratio')
+    expect(ctx.diagnostics.filter((d) => d.component === 'hero')).toHaveLength(1)
+  })
+
+  it('字色：有图默认白字，fg 优先，正文被统一改色（主题内联的 color 会盖掉继承）', () => {
+    const withImage = render(':::hero{image="https://x/a.jpg"}\n正文\n:::')
+    expect(withImage).toContain('color:#ffffff')
+    expect(withImage).not.toContain('#36322f')
+    const custom = render(':::hero{image="https://x/a.jpg" fg="#ffe9a8"}\n正文\n:::')
+    expect(custom).toContain('color:#ffe9a8')
+    // 无图时按底色亮度取黑白（与 :::screen 同一套）
+    expect(render(':::hero{bg="#f7f7f7"}\n正文\n:::')).toContain('color:#1a1a1a')
+  })
+
+  it('recolor=false 时不动正文', () => {
+    expect(render(':::hero{image="https://x/a.jpg" recolor="false"}\n正文\n:::')).toContain('#36322f')
+  })
+
+  it('edge 出血复用同一套算法（screen 目标 = 页边距 + chrome）', () => {
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg" edge="true"}\n文字\n:::', '16px 24px'))).toContain('margin-left:-24px')
+    expect(rootStyle(render(':::hero{image="https://x/a.jpg" edge="screen"}\n文字\n:::', '16px 24px'))).toContain(
+      `margin-left:-${24 + READER_CHROME_PX}px`,
+    )
+  })
+
+  it('空正文不输出空壳', () => {
+    expect(render(':::hero{image="https://x/a.jpg"}\n\n:::').trim()).toBe('')
+  })
+
+  it('能往返回导为 :::hero', () => {
+    const back = htmlToMarkdown(render(':::hero{image="https://x/a.jpg" height="300px"}\n图上文字\n:::'))
+    expect(back.components[0]?.name).toBe('hero')
+    expect(back.markdown).toContain(':::hero')
+    expect(back.markdown).toContain('图上文字')
+  })
+})

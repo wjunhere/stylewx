@@ -178,6 +178,13 @@ export const CSS_PROPERTY_GRAY: ReadonlySet<string> = new Set([
   'background-origin',
   'background-clip',
   'background-attachment',
+
+  // ---- 尺寸比例（v5 实测回填）----
+  // `aspect-ratio` 原本不在任何一档（归 unknown，逐条报警），但草稿 API 实测**原样保留**
+  // （§35.11 的 v3 稿），Android 真机也确认生效。它是「一屏高度 / 图片比例」的基础，
+  // 每篇用到 `:::screen{aspect}` / `:::image{aspect}` / `:::hero{aspect}` 的文章都会被刷一堆
+  // 「未纳入已知白名单」—— 那种噪声会让人忽略真正的警告。iOS 未验，所以只放 GRAY，不放 SAFE。
+  'aspect-ratio',
 ])
 
 /**

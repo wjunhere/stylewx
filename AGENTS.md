@@ -87,7 +87,7 @@ Publishing 登记、provenance 与回查办法 → 见 `.github/workflows/releas
 | 编辑器界面 / 颜色 / 按钮层级 | `brand-system.md §21` + `pnpm brand:check` |
 | 微信兼容规则（白名单） | `core.md §6`；常量在 `packages/theme/src/css-whitelist.ts` |
 | 富组件 / 自定义组件 / 样式覆盖 | `component-system.md §11、§14–§16`；语法与清单见 `docs/COMPONENTS.md` |
-| 版式原语（铺满 / 叠压 / 色块屏 / 拼贴 / 横滑 / 竖排 / 一屏高度） | `poster-layout.md §35`；微信端属性实测跑 `apps/mcp-server/scripts/probe-wechat-poster-css.mjs`（v4：梯度 + `edge="screen"`）；真机结论按平台分开写（Android 已验 / iOS 未验） |
+| 版式原语（铺满 / 叠压 / 色块屏 / 拼贴 / 横滑 / 竖排 / 一屏高度 / 竖向折叠 / 图片比例 / 图上叠字） | `poster-layout.md §35`（v5 = §35.16–§35.17）；微信端属性实测跑 `apps/mcp-server/scripts/probe-wechat-poster-css.mjs`（v5：折叠 / 比例 / 叠字 + v4 的出血阶梯）；**背景图 `url()` 不加引号且必须是 mmbiz 地址**，否则整条 `style` 被清空（§35.16 ④）；真机结论按平台分开写（Android 已验 / iOS 未验） |
 | MCP 工具 | `README.md`「MCP 工具」+ `apps/mcp-server/src/tools.ts` |
 | 文章主题 | `packages/theme/src/presets.ts`（原创 6 套）、`wemd-presets.ts`（移植 20 套） |
 | 默认 Markdown 样式（默认 block / 代码块内联 / 表格） | `theme-system.md §32–§33` |

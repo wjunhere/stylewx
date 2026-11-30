@@ -337,6 +337,74 @@ async function main() {
         cols,
         hscrolls,
         overflowing,
+        folds: [...document.querySelectorAll('[data-swx="fold"]')].map((el) => {
+          const scroller = [...el.querySelectorAll('section')].find((node) => {
+            const overflowY = getComputedStyle(node).overflowY
+            return overflowY === 'auto' || overflowY === 'scroll'
+          })
+          if (!scroller) return { found: false }
+          const box = scroller.getBoundingClientRect()
+          // 渐隐层：root 的最后一个「有 background-image 且负 margin-top」的直接子节点
+          const fade = [...el.children].find((node) => (Number.parseFloat(getComputedStyle(node).marginTop) || 0) < 0)
+          const fadeRect = fade ? fade.getBoundingClientRect() : null
+          const next = el.nextElementSibling
+          return {
+            found: true,
+            height: Math.round(box.height),
+            clientHeight: scroller.clientHeight,
+            scrollHeight: scroller.scrollHeight,
+            maxScroll: scroller.scrollHeight - scroller.clientHeight,
+            overflowX: getComputedStyle(scroller).overflowX,
+            overflowY: getComputedStyle(scroller).overflowY,
+            display: getComputedStyle(scroller).display,
+            radius: getComputedStyle(scroller).borderRadius,
+            fadeTop: fadeRect ? Math.round(fadeRect.top - box.top) : null,
+            fadeBottom: fadeRect ? Math.round(fadeRect.bottom - box.top) : null,
+            // 滚动容器底边与下一块顶边的距离（正 = 没被下一块压住）
+            gapToNext: next ? Math.round(next.getBoundingClientRect().top - box.bottom) : null,
+          }
+        }),
+        aspectImages: [...document.querySelectorAll('[data-swx="image"] img')].map((img) => {
+          const box = img.getBoundingClientRect()
+          return {
+            boxW: Math.round(box.width),
+            boxH: Math.round(box.height),
+            boxRatio: Number((box.width / box.height).toFixed(3)),
+            declared: getComputedStyle(img).aspectRatio,
+            objectFit: getComputedStyle(img).objectFit,
+            naturalRatio: Number((img.naturalWidth / img.naturalHeight).toFixed(3)),
+          }
+        }),
+        heroes: [...document.querySelectorAll('[data-swx="hero"]')].map((el) => {
+          const style = getComputedStyle(el)
+          const box = el.getBoundingClientRect()
+          const body = el.querySelector('[data-swx-body]')
+          const bodyRect = body ? body.getBoundingClientRect() : null
+          // 多层背景：按顶层逗号切（括号内的逗号不算）
+          const layers = []
+          let depth = 0
+          let buf = ''
+          for (const ch of style.backgroundImage) {
+            if (ch === '(') depth += 1
+            else if (ch === ')') depth -= 1
+            if (ch === ',' && depth === 0) {
+              layers.push(buf.trim())
+              buf = ''
+            } else buf += ch
+          }
+          if (buf.trim()) layers.push(buf.trim())
+          return {
+            height: Math.round(box.height),
+            layers: layers.map((l) => (l.startsWith('linear-gradient') ? 'linear-gradient' : l.startsWith('url') ? 'url' : l)),
+            backgroundSize: style.backgroundSize,
+            justify: style.justifyContent,
+            color: style.color,
+            backgroundColor: style.backgroundColor,
+            // 文字块在盒子里的位置（0 = 顶边，1 = 底边）：验证 align 真的把字推到了那一端
+            textAnchor: bodyRect ? Number(((bodyRect.top + bodyRect.height / 2 - box.top) / box.height).toFixed(2)) : null,
+            padding: style.padding,
+          }
+        }),
       }
     })
 
@@ -367,6 +435,37 @@ async function main() {
           `（最大滑 ${h.maxScroll}px），子项占 ${h.rows} 行，宽高比偏差 ${h.ratios.join(' / ')}`,
       )
     })
+    measurements.folds.forEach((f, i) => {
+      if (!f.found) {
+        console.log(`fold#${i + 1}: 找不到滚动容器（height 没生效？）`)
+        return
+      }
+      console.log(
+        `fold#${i + 1}: 容器高 ${f.clientHeight}px（声明 ${f.height}），内容高 ${f.scrollHeight}px → 最大上滑 ${f.maxScroll}px；` +
+          `${f.display} / overflow ${f.overflowY}·${f.overflowX}${f.radius !== '0px' ? ` ← 圆角 ${f.radius}（会裁内容，不该有）` : ''}`,
+      )
+      console.log(
+        `  渐隐层占 ${f.fadeTop}…${f.fadeBottom}px（容器高 ${f.clientHeight}px），底边到下一块 ${f.gapToNext}px` +
+          `（命中测试另做：要在元素进入视口后量，见下面的「折叠命中测试」）`,
+      )
+    })
+    measurements.aspectImages.forEach((img, i) => {
+      // Chromium 的 computed aspect-ratio 是「宽 / 高」（`9 / 16` = 0.5625）
+      const parts = img.declared.split('/').map((s) => Number(s.trim()))
+      const declaredRatio = parts.length === 2 && (parts[1] ?? 0) > 0 ? (parts[0] ?? 0) / (parts[1] ?? 1) : null
+      const drift = declaredRatio === null ? '—' : Math.abs(img.boxRatio - declaredRatio).toFixed(3)
+      console.log(
+        `image#${i + 1}: 盒子 ${img.boxW}×${img.boxH}（比例 ${img.boxRatio}），声明 ${img.declared || '（无）'}（偏差 ${drift}），` +
+          `原图比例 ${img.naturalRatio}，object-fit ${img.objectFit}`,
+      )
+    })
+    measurements.heroes.forEach((h, i) => {
+      console.log(
+        `hero#${i + 1}: 高 ${h.height}px，背景层 [${h.layers.join(' → ')}]（第一层画在最上面），` +
+          `background-size ${h.backgroundSize}，justify-content ${h.justify}，字色 ${h.color}`,
+      )
+      console.log(`  文字块中心落在盒子 ${h.textAnchor} 处（0=顶边 / 1=底边），内边距 ${h.padding}`)
+    })
     // 溢出的两类要分开：出血块（及其子树）越出本机视口是**预期**（本机没有读者端 chrome），
     // 其余才是写坏了（§35.12）。混在一行报，会让满屏出血的样板看起来像 bug。
     const expectedSpill = measurements.overflowing.filter((o) => o.bleedOver > 0 && o.over <= o.bleedOver + 1)
@@ -394,6 +493,63 @@ async function main() {
       return { hitTag: hit ? hit.tagName : null, inside: overlap.contains(hit), top: Math.round(r.top) }
     })
     console.log(`层叠顺序：重叠块顶边 y=${zCheck?.top} 处命中 ${zCheck?.hitTag ?? '（无元素）'}，命中点属于该重叠块 = ${zCheck?.inside}`)
+
+    // 折叠：命中测试必须在元素进入视口之后做（elementFromPoint 用的是视口坐标，
+    // 页面长的时候不滚过去就永远返回 null）。
+    const foldHit = await page.evaluate(() => {
+      const fold = document.querySelector('[data-swx="fold"]')
+      if (!fold) return null
+      fold.scrollIntoView({ block: 'center' })
+      const scroller = [...fold.querySelectorAll('section')].find((node) => {
+        const overflowY = getComputedStyle(node).overflowY
+        return overflowY === 'auto' || overflowY === 'scroll'
+      })
+      const fade = [...fold.children].find((node) => (Number.parseFloat(getComputedStyle(node).marginTop) || 0) < 0)
+      if (!scroller || !fade) return null
+      const r = fade.getBoundingClientRect()
+      const hit = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2))
+      const result = {
+        hitTag: hit ? hit.tagName.toLowerCase() : null,
+        inScroller: hit ? scroller.contains(hit) : null,
+        pointerEvents: getComputedStyle(fade).pointerEvents,
+      }
+      window.scrollTo(0, 0)
+      return result
+    })
+    if (foldHit) {
+      console.log(
+        `折叠命中测试：渐隐层中心点命中 ${foldHit.hitTag}，落在滚动内容里 = ${foldHit.inScroller}（pointer-events ${foldHit.pointerEvents}）`,
+      )
+    }
+
+    // 渐隐层到底画在文字上面还是下面：拿同一块元素 A/B 两张图比像素。
+    // 只是「声明了 linear-gradient」不等于「看得到渐变」—— 非定位块的背景绘制阶段
+    // 早于前一块的行内文字，没有 transform 抬层的话它会被文字盖住，两张图会一模一样。
+    const foldEl = await page.$('[data-swx="fold"]')
+    if (foldEl) {
+      const withFade = await foldEl.screenshot()
+      const fadeHidden = await page.evaluate(() => {
+        const fold = document.querySelector('[data-swx="fold"]')
+        const fade = [...fold.children].find((node) => (Number.parseFloat(getComputedStyle(node).marginTop) || 0) < 0)
+        if (!fade) return false
+        fade.style.display = 'none'
+        return true
+      })
+      if (fadeHidden) {
+        const withoutFade = await foldEl.screenshot()
+        await page.evaluate(() => {
+          const fold = document.querySelector('[data-swx="fold"]')
+          const fade = [...fold.children].find((node) => (Number.parseFloat(getComputedStyle(node).marginTop) || 0) < 0)
+          if (fade) fade.style.display = ''
+        })
+        const changed = Buffer.compare(withFade, withoutFade) !== 0
+        console.log(
+          `渐隐层可见性：藏掉渐隐层后截图${changed ? '变了' : '一模一样 ← 渐变被文字盖住了，等于没做'}（${withFade.length} / ${withoutFade.length} 字节）`,
+        )
+        writeFileSync(join(OUT, 'fold-with-fade.png'), withFade)
+        writeFileSync(join(OUT, 'fold-without-fade.png'), withoutFade)
+      }
+    }
 
     const shot = join(OUT, 'poster-demo.png')
     await page.screenshot({ path: shot, fullPage: true })
@@ -434,7 +590,9 @@ async function main() {
     // 不能用 element.screenshot()：满屏出血块的左边界在 x<0（本机画布之外），
     // 它在这种元素上会截出一张上下错位的图（实测偏了 scrollIntoView 停下的那个 offset）。
     // 改成「整页坐标 + clip」：左边最多裁到 0（那戳 22px 本机根本不在画布里）。
-    const blocks = await page.$$('[data-swx="screen"], [data-swx="bleed"], [data-swx="split"]')
+    const blocks = await page.$$(
+      '[data-swx="screen"], [data-swx="bleed"], [data-swx="split"], [data-swx="fold"], [data-swx="hero"], [data-swx="image"]',
+    )
     for (let i = 0; i < blocks.length; i += 1) {
       const path = join(OUT, `block-${String(i + 1).padStart(2, '0')}.png`)
       const { clip, offCanvasLeft } = await blocks[i].evaluate((el) => {

@@ -2,7 +2,7 @@
 
 上层：[设计说明索引](../DESIGN.md)。组件**语法与清单**见 [`COMPONENTS.md`](../COMPONENTS.md)。
 
-## 35. 版式原语（`:::bleed` / `:::screen` / `:::overlap` / `:::split` + `:::col` / `:::hscroll`）
+## 35. 版式原语（`:::bleed` / `:::screen` / `:::overlap` / `:::split` + `:::col` / `:::hscroll` / `:::vtext` / `:::fold` / `:::hero`）
 
 ### 35.1 要解决的问题
 
@@ -23,6 +23,9 @@
 - 一整屏只有一个底色，标题、正文、嵌套组件都在这一屏里；
 - 左右两栏能按比例分开，允许一栏压到另一栏上；
 - 一排图能左右滑；而滑不动的场合（只有一张图）不会留下一条空滚动条；
+- 长名单能被**折叠**在一段固定高度里上滑阅览，底边渐隐提示还有内容；
+- 图片能按给定**比例**出现（9:16 / 4:3 / 21:9），裁切而不压扁；
+- 文字能压在图片上，仍然可搜、可选中、可改；
 - 以上全部不依赖 `position`，且正文仍是真文本。
 
 ### 35.3 原语清单
@@ -35,6 +38,10 @@
 | `:::split` + `:::col` | 左右拼贴：容器排成一行，列用 `span` 定权重、`pull` 允许压过去 | `gap`、`align`、`span`、`pull`、`z`、`bg`/`fg` |
 | `:::hscroll` | 横向画廊：一排图可左右滑（纯 CSS），显式 `scroll` 才开启 | `scroll`、`item`、`space`、`hint`/`hint-color`、`edge` |
 | `:::vtext` | 竖排文字：字从上往下、行从右往左（`writing-mode`） | `size`、`height`、`weight`、`tracking`、`tone`/`fg`、`align` |
+| `:::fold` | 竖向折叠：固定高度 + 框内上滑 + 底边渐隐 | `height`、`fade`、`fade-color`、`hint`/`hint-color`、`bg`、`gap` |
+| `:::hero` | 图上叠字：背景图做底，文字按正常流排在上面 | `image`、`height`/`aspect`、`align`、`scrim`、`fg`、`pad`、`radius`、`edge` |
+
+图片比例不是新原语，是 `:::image` 的参数（`aspect` / `fit`），理由见 §35.16 ②。
 
 两条通用规则，四个原语共享：
 
@@ -148,8 +155,8 @@ B 段真实产物：`bleed` / `screen` / `overlap` / `split` / `col` / `hscroll`
 ### 35.8 验证方式
 
 ```bash
-pnpm --filter @stylewx/components test                 # 42 条原语单测（默认退化 / 参数生效 / 无 flex 轨道 / 有 max-width 覆盖 / 无 position）
-STYLEWX_WORKSPACE=B:/stylewx-workspace node assets-src/poster-demo.mjs   # 先跑：生成 demo 配图 + 渲染 + 截图
+pnpm --filter @stylewx/components test                 # 161 条组件单测（默认退化 / 参数生效 / 无 position）
+STYLEWX_WORKSPACE=B:/stylewx-workspace node assets-src/poster-demo.mjs   # 先跑：生成 demo 配图 + 渲染 + 截图 + 量版面
 STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat-poster-css.mjs   # 微信实测（写草稿）
 ```
 
@@ -158,6 +165,12 @@ STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat
 重叠块上沿的命中测试属于谁（层叠顺序）；横向画廊则打印
 **可视宽 / 可滚宽 / 最大滑动量 / 子项占几行 / 图片宽高比偏差**，并把 `scrollLeft` 设到最大后再截一张
 （`hscroll-scrolled.png`）—— 这张图是「它真的会滚」的唯一本地证据。
+
+v5 起再加三件：`fold` 打印**容器高 / 内容高 / 可滚量 / 渐隐层覆盖区间 / 底边到下一块的距离**，
+并做两件事——把元素滚进视口后做一次**命中测试**（渐隐层中心点必须命中滚动内容，证明 `pointer-events:none` 生效），
+以及**藏掉渐隐层再截一张图比字节**（`fold-with-fade.png` / `fold-without-fade.png`：两张一样 = 渐变被文字盖住，
+等于没做）；`image` 打印**盒子比例 vs 声明比例 vs 原图比例**（偏差应为 0.00x，且原图比例不同 = 真的裁切了）；
+`hero` 打印**背景层顺序 / background-size / justify-content / 文字块中心在盒子里的相对位置**。
 
 > 真机（微信读者端）的手感不在这条验证链路里。**本地能滚 ≠ 真机能滑**，见 §35.10。
 
@@ -168,7 +181,7 @@ STYLEWX_WORKSPACE=B:/stylewx-workspace node apps/mcp-server/scripts/probe-wechat
 - **多行折行**：`hscroll` 永远一行；想折成两层就写两个 `:::hscroll`（或直接用 `:::gallery`）。
 - **固定构图**：`screen{min-height}` + `valign` 只做得到「这一屏至少多高、内容居中」；
   真正的「一屏占满整屏高度」需要 `100vh` 一类视口单位，微信正文里不可靠。
-- **贴边图注蒙层**：把图注压在图上的做法需要绝对定位或 SVG 叠层，前者被过滤，后者只能在 SVG 里做（已有 `:::cover`）。
+- **折叠块的嵌套滚动**：`:::fold` 里面再放 `:::hscroll` 是两层滚动区，手指落点之争只能真机看（§35.17）。
 - **三栏以上拼贴**：`split` + `col` 天然支持多列，但没做「第 2 列起去除缝」的自动处理，
   多列时需要逐列给 `pull`。
 
@@ -363,6 +376,8 @@ v4 一条草稿覆盖全部（标题 `[probe] 版式原语 v4（出血阶梯 -32
   `MAX_SAFE_BLEED = 56` 因此只是阀，不是上限。要拿到真值得再开一轮 `-60…-96` 的阶梯。
 - **24px 页边距主题的 46px 没上过真机**：44（阶梯 22 + chrome 22）已验，46（= 24 + 22）是同一算式推的，未验。
 
+> v5 的三个新能力（折叠 / 图片比例 / 图上叠字）真机待验项另见 §35.17。
+
 ### 35.15 真机标定记录（一条一行，**单机单次**）
 
 下面每个数字都来自**一个人、一台机、一次观察**，不是跨机型常量。换机型 / 换微信版本 / 换系统字号，
@@ -377,3 +392,151 @@ v4 一条草稿覆盖全部（标题 `[probe] 版式原语 v4（出血阶梯 -32
 
 口径提醒：**44 是阶梯容器（内边距 22）的口径**，`edge="screen"` 算的是 **该主题 pagePadding + 22**，
 所以 24px 页边距的主题会输出 46。差的那 2px 是容器内边距不同，不是 bug（§35.12）。
+
+### 35.16 折叠 / 比例 / 叠字（v5）
+
+三条能力，共同前提：**只用实测保留的声明**，且都不碰 `position`。
+
+#### ① `:::fold` 竖向折叠（固定高度 + `overflow-y:auto` + 底边渐隐）
+
+为什么不是 `<details>`：它被剥到只剩 `<summary>`（`COMPONENTS.md` §2），点击展开在正文里根本不通。
+真实做法是**给它一个高度，超出的部分让它自己滚**，底边渐隐告诉读者「还能上滑」（参考文章里一篇用了 6 次）。
+
+结构三层，**逐字照抄 hscroll v2 的成功经验**（§35.10）：
+
+| 层 | 写法 | 不能改的理由 |
+|---|---|---|
+| 滚动容器 | `display:inline-block` + `width:100%` + `vertical-align:top` + `height` + `overflow-y:auto` + `overflow-x:hidden` + `box-sizing:border-box` | **不加** `border-radius`（会把内容按圆角裁掉）；`overflow` **成对给**（只给 `-y` 会被补出一条横向滚动条） |
+| 渐隐层 | 兄弟层：`height:H` + `margin-top:-H` + `background-image:linear-gradient(透明→底色)` + `transform:translateZ(0)` + `pointer-events:none` | 不用 `position`；`transform` 才让它画在**文字之上**（§35.13 同一条绘制阶段规则）；`pointer-events:none` 让底部那条照样能被手指拖 |
+| 提示 | 普通块 `text-align:center` | 只是文案，不需要手感 |
+
+两个数必须相等：`height` 与 `margin-top` 都是渐隐高度 —— 这样它只盖住最后 H px，
+并且**下一块仍从滚动容器底边开始**（负外边距把整块抬上去，盒底正好落在容器底边）。
+
+参数：`height`（折叠高度）、`fade`（默认 56）、`fade-color`（默认跟 `bg`，再默认白色）、
+`hint` / `hint-color`、`bg`、`gap`。
+
+退化：不给 `height` → 正常流式展开，**一条 `overflow` 都不输出**；`height` 写歪 → 报诊断 + 退化成流式
+（不静默截成 0 高）。
+
+代价 / 逃生口：滚动容器上**没有** `pad` 与 `radius`。要圆角就套一层 `:::bleed{radius}`，把圆角写在**不滚的外层**。
+
+**草稿 API 回读（v5 稿 A 段 `fold-scroll` / `fade-layer`，B 段 `fold`）**：`display:inline-block`、
+`vertical-align:top`、`height:120px`、`overflow-y:auto`、`overflow-x:hidden`、`margin-top:-56px`、
+`transform:translateZ(0)`、**`pointer-events:none`**、渐变 —— 逐条保留。
+
+**本地 375px 几何**：容器高 240 / 内容高 473 → 框内可滚 **233px**；渐隐层占 `184…240`（正好最后 56px）；
+底边到下一块 67px（= 提示行 + 块间距，没被压住）；**命中测试**：渐隐层中心点命中 `<li>`
+（证明 `pointer-events:none` 生效）；**A/B 像素**：藏掉渐隐层后同一块元素截图字节不同
+（`fold-with-fade.png` / `fold-without-fade.png`）—— 这是「渐变真的画在文字上面」的唯一本地证据。
+
+#### ② 图片比例：`:::image{aspect}`，选的是**路线 A**
+
+海报的节奏由图片比例决定，而 `aspect` 原本只在 `:::screen` 上。两条路线都在同一条 v5 稿里实测过：
+
+| | A：`<img>` + `aspect-ratio` + `object-fit` | B：`background-image` + `background-size:cover` 的 section |
+|---|---|---|
+| 草稿 API 回读 | ✅ `aspect-ratio:9/16` / `object-fit:cover` / `height:auto` 全保留 | ✅ `background-size` / `-position` / `-repeat` 全保留，但**有硬前提**（见 ④） |
+| 保留 `alt` | ✅ | ❌ |
+| 微信「点击看大图」 | ✅ 只有 `<img>` 有 | ❌ |
+| 图搬迁 | 已在管线里（`<img src>`） | 必须扩展 relocate（本轮已做） |
+| 失败长什么样 | `object-fit` 丢了 → **图被拉变形**（人变胖/变瘦） | URL 没搬 / 带引号 → **整条 style 被清空**（白板一块） |
+
+→ **选 A**：它多两个真功能（`alt`、点击预览），而它的代价（可能变形）**看得见**；
+B 的代价（整块不显示）看不见 —— 本地预览一切正常，读者端一片白。
+
+代价说清：A 依赖 `object-fit`（GRAY 档，v5 稿实测保留，真机渲染仍待验，§35.17）。
+退一步说：若只丢了 `aspect-ratio` 而 `object-fit` 还在，图会按原图显示（不是变形，只是没裁）。
+
+参数：`aspect`（`9/16` / `16:9` / `1` / `0.75`，`:` 与 `/` 都收，**不写死任何比例常量**）、
+`fit`（`cover` / `contain`）。
+
+退化：不给 `aspect` → **一条比例声明都不输出**，行为与加参数之前完全一致
+（`object-fit` 照旧输出，它对没有高度约束的图无影响）。
+
+本地：9:16 → 盒子 331×588（声明比例偏差 **0.000**，原图 0.818 → 真的裁了，不是压扁）；
+21:9 → 331×142（偏差 0.001）。
+
+#### ③ `:::hero` 图上叠字（背景图 + 正常流文字）
+
+`position` 被草稿 API 整条过滤，所以「字压图上」不是定位，而是**一块背景图容器 + 文字作为普通子节点**，
+用 `padding` 与 `flex` 对齐。文字仍可搜、可选中、可改。
+
+可读性层 = 多层背景的**第一层**：`background-image: linear-gradient(压暗), url(图)`。
+**层序不是自由的**：CSS 里第一层画在最上面，把 `url()` 写在前面等于把压暗层藏到图后面
+（图不透明时完全看不见，除非图本身有透明区）。v5 稿的 H1 / H2 就是这个对照。
+
+`align` 一次决定两件事：文字块的垂直位置（`justify-content: flex-start / center / flex-end`）
+**和压暗层的方向**（文字坐在哪一端，哪一端就更暗）。
+
+参数：`image`、`height`（输出 **`min-height`** —— 文字多了宁可整块变高，也不裁字）、`aspect`、`align`、
+`scrim`（0~1，`0` 就不输出压暗层）、`fg`、`tone` / `bg`、`pad`、`radius`、`edge`、`recolor`、`flush`、`gap`。
+
+退化：没有 `image` → **纯色块屏**（`background-color` 取 tone / `bg`，字色按亮度取黑白），不留一块空白。
+没有图时也**不叠压暗层**（那时底色本身就是设计，再压一层黑只会把它弄脏）。
+
+本地：层序 `[linear-gradient → url]`、`background-size:cover`、`justify-content:flex-end`、
+文字块中心落在盒子的 **0.69** 处（`align="end"` 生效）。
+
+#### ④ 一条跨能力的平台事实：style 值里**不能有引号**，`url()` 里**不能是外链**
+
+这是 v5 实测里最贵的一个发现，超出预期：**微信会把整条 `style` 属性清空**（不是删掉一条声明），
+连带丢掉 `background-size`、字色、内边距 —— 元素还在，但一点样式都没有。
+
+| 写法（写在 `style` 里） | 草稿 API 回读 |
+|---|---|
+| `background-image:url(https://mmbiz.qpic.cn/…)` **不加引号** | ✅ 保留（微信还会改写成 `url(&quot;…/640?wx_fmt=png&quot;)` 并补上引号） |
+| `background-image:url(&quot;https://mmbiz.qpic.cn/…&quot;)`（命名实体双引号） | ✅ 保留 |
+| `background-image:url(&#x22;…&#x22;)`（**数字实体**双引号） | ❌ 整条 `style` 被清空 |
+| `background-image:url('…')`（单引号字面量） | ❌ 整条 `style` 被清空 |
+| `background-image:url(https://example.com/…)`（**外链**） | ❌ 整条 `style` 被清空 |
+| `background-image:linear-gradient(…)`（纯渐变） | ✅ 保留 |
+| `background-size` / `-position` / `-repeat` | ✅ 保留 |
+
+这与 `core` 里 `unquoteFontFamily` 是**同一条规则的两个受害者**：主题写 `"PingFang SC"` 带引号 →
+根节点整条 style 丢掉，所以那个函数把引号去掉了。定位到这一条花了半轮 ——
+`:::hero` 第一次跑起来时本地截图完美，草稿回读却是 `style=""`。
+
+防线两道，缺一不可：
+
+1. **渲染期**：`url()` **一律不加引号**，`( ) ' " 空白 ; \` 转成 `%XX`（`poster.ts` 的 `encodeUrlForCss`）。
+   于是 `rehype-stringify` 那种把 `"` 写成 `&#x22;` 的序列化永远碰不到背景图。
+2. **发布前**：`relocate.ts` 除了改 `<img src>`，也搬 `background` / `background-image` 里的 `url(...)`
+   （按括号配平切声明，`data:` URI 里的 `;` 不会被切碎），最后**再扫一遍**：还有非微信图床地址的背景图
+   就记一条 `failed`，理由直说「草稿 API 会把整条 style 清空」。不留「本地全绿、真机白板」。
+
+代价：背景图与正文图走同一条搬迁管线，**上传失败就是失败**（不是降级），且 relocate 多一次全树扫描。
+
+**草稿 API 回读（v5 稿 b 段：A 段 `bg-layers` / `img-aspect`，B 段 `hero`）**：多层 `background-image`
+（渐变在前 + url）连同 `background-size` / `-position` / `-repeat` 全部保留；`hero` 根元素的
+**13 条声明逐条保留**；整篇取回正文里 `position` 出现 **0 次**；A 段属性级 **42/43**
+（唯一“失败”的是有意留的 `position` 对照组）。
+
+### 35.17 真机待验清单（v5，**未回**）
+
+v5 一条草稿覆盖三个新能力（标题 `[probe] 版式原语 v5（竖向折叠 / 图片比例 / 图上叠字）…`，
+稿内首行有红框横幅写明「只需回三件事」）。**下面四行都还没有答案** —— 没数据就写「未验」，不要推测。
+
+最新 v5 草稿 `media_id`：`nVz53lbyIv91OYk-2B7NL-BPs9wfJ2XeEt3LflHY5gNbxH7EtwQKYUh8TTZ5Pt7O`。
+注意：`probe-wechat-poster-css.mjs` 每次运行都会写**一条新稿**，以标题里的时间戳区分新旧。
+
+| # | 位置 | 看什么 | 失败信号（具体的） |
+|---|---|---|---|
+| 1 | F 段（`:::fold{height="200px"}`，14 行主创名单） | 手指在**框内**能不能往上滑到「特别鸣谢」 | 「框内滑不动（页面跟着滚、框里不动）」/「底部那条渐变上拖不动，别处能拖」（`pointer-events` 被过滤）/「整块塌成内容全高」 |
+| 2 | G 段（G1 9:16 / G2 4:3 / G3 1:1 / G4 不给比例的对照） | 比例对不对、内容是**裁**还是**压扁** | 「图被拉变形（人变胖变瘦、圆变椭圆）」/「比例没生效（G1 显示成偏方的原图）」/「图不见」 |
+| 3 | H 段（H1 正确层序 / H2 反序 / H3 居中 / H4 无图退化） | H1 的字认不认得出；**H2 的底图是否明显更亮** | 「字看不清（压暗层没生效或不够）」/「H2 与 H1 一样亮」（层序没起作用）/「H4 是一块空白」（退化没生效）/「H1 的图整块不显示」（背景图没搬上素材库） |
+| 4 | 任意位置 | 整页能不能左右晃、右侧有没有被裁（与 v4 同口径） | 能晃 / 右侧被裁 —— 这两个才算失败，**白边不算** |
+
+**这轮不用回答**：D 段（三块 vh 并排，一眼看即可）、E 段（v4 已验的出血阶梯）、A/B 段（属性存活自检）。
+**Android 已验、不用再试**：见 §35.14 的清单（hscroll v2、`fill`、section 上的 `aspect-ratio`、
+`z-index` 对普通块无效、`skew/rotate`、`writing-mode`、出血贴边 44）。
+
+**iOS 全部未验**（与既有原语同口径）：框内 `overflow-y` 滚、`object-fit`、多层背景、`pointer-events:none`
+在 WKWebView 里都可能有差异，不要按「都是 WebKit」推。
+
+**还没做的探针**（要做时再开一轮）：
+
+- **`-webkit-overflow-scrolling`**：这轮**没有输出**它。早先查过，正文里出现的几处是微信自己的 weui CSS，
+  不是作者可控的属性。真机若「能滚但很粘」再考虑 —— 它不在白名单里，要先实测。
+- **`:::fold` 里嵌 `:::hscroll`**：两层滚动区的落点之争（手指先给谁）只能真机看。
+- **折叠 + `edge` 出血**：`fold` 本轮没有 `edge` 参数（滚动容器 + 负外边距 + 裁切容易互相伤），没验就不加。

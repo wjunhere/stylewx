@@ -60,6 +60,10 @@
 | `transform: skew / rotate` | 保留 | **Android 已验生效且不被裁**（`:::screen{skew,rotate}`）；变换后四角会溢出原盒，不要用在贴边块上（§35.13） |
 | `writing-mode` | 保留 | **Android 已验可用**（真机竖排成立），已做成 `:::vtext`；iOS 未验，差异未知（§35.13） |
 | `<img>` / SVG `<image>` 外链 | 会被拦截 | `publish_draft` 会自动下载并上传到素材库，替换为 `mmbiz.qpic.cn` 链接（含 SVG `<image>`） |
+| `overflow-y:auto` + 固定高度 | 保留 | 折叠块（`:::fold`）靠它上滑阅览；`overflow` 要成对给（`-x:hidden`），`pointer-events:none` 也保留（§35.16） |
+| `aspect-ratio` / `object-fit` | 保留 | 图片比例走 `<img>` + `aspect-ratio` + `object-fit`（`:::image{aspect}`）；section 上的 `aspect-ratio` 已在 Android 验过（§35.11、§35.16） |
+| `background-image` + `url(…)` | **有条件保留** | URL **必须已经是微信图床地址**，且**不加引号**。带引号（含 `&#x22;`）或外链 → 微信把**整条 `style` 属性清空**（连 `background-size` / 字色 / 内边距一起没）。relocate 已覆盖背景图并在发布前硬断言（§35.16 ④） |
+| `background-size` / `-position` / `-repeat` | 保留 | 多层背景（压暗渐变 + 图）也保留，第一层画在最上面 |
 
 因此本组件库的交互全部是**声明式 SVG + SMIL**，不含任何 JavaScript。
 
@@ -74,7 +78,7 @@
 
 | 组件 | 说明 |
 | --- | --- |
-| `:::image` | 单图 + 图注条，支持圆角、阴影、点击跳转 |
+| `:::image` | 单图 + 图注条，支持圆角、阴影、点击跳转；`aspect` / `fit` 可定图片比例（`9/16` / `4/3` / `1`），不给就按原图（见 [§35.16](./design/poster-layout.md) ②） |
 | `:::gallery` | 2~4 列多图网格 |
 | `:::hscroll` | **版式原语**：横向画廊，一排图可左右滑（写 `scroll` 才开，否则退化为纵向图片流）；结构已与一篇真机可滑文章同构。见 [§35.6](./design/poster-layout.md) |
 | `:::image-card` | 图文卡片（左图右文 / 上图下文） |
@@ -93,6 +97,8 @@
 | `:::split` | **版式原语**：拼贴容器，把直接子块排成一行 |
 | `:::col` | **版式原语**：拼贴里的一列（`span` 定权重，`pull` 可压进前一列） |
 | `:::vtext` | **版式原语**：竖排文字（`writing-mode: vertical-rl`，字从上往下、行从右往左），适合竖排标题；**Android 已验可用，iOS 未验**（见 [§35.13](./design/poster-layout.md)） |
+| `:::fold` | **版式原语**：竖向折叠——固定高度 + 框内上滑 + 底边渐隐（长主创名单的常用手法）；不给 `height` 就退化成普通流式。见 [§35.16](./design/poster-layout.md) ① |
+| `:::hero` | **版式原语**：图上叠字——背景图做底、文字按正常流压在上面（带压暗层，不用 `position`）；没 `image` 就退化成纯色块屏。见 [§35.16](./design/poster-layout.md) ③ |
 | `:::card` | 卡片容器，可设标题、图标、配色、变体 |
 | `:::timeline` | 时间线，每行写 `时间 \| 内容` |
 | `:::steps` | 步骤条，每行写 `标题 \| 说明`，纵向或横向 |
@@ -304,7 +310,7 @@ node --env-file=<工作区>/.env apps/mcp-server/scripts/verify-wechat-showcase.
 
 ## 8. 自定义组件（agent 自己定义新组件）
 
-内置 26 个组件之外，agent 可以用 **HTML 模板定义全新组件**，存到本地组件库，之后用 `:::名字` 调用。
+内置 35 个组件之外，agent 可以用 **HTML 模板定义全新组件**，存到本地组件库，之后用 `:::名字` 调用。
 这让「组件库」本身变成可扩展的，而不是固定菜单。
 
 ### 8.1 定义

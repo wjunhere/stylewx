@@ -68,7 +68,12 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'width', type: 'full | inset | 百分比', description: '图片宽度', default: 'full' },
       { name: 'href', type: 'url', description: '点击跳转链接' },
       { name: 'tone', type: 'dark | light', description: '仅当 caption-position="overlay" 时生效：贴底图注条用深底白字还是浅底', default: 'light' },
+      { name: 'aspect', type: '比例', description: '图片比例（如 9/16、4/3、1）：海报的节奏由比例决定；**不给就按原图**，不输出比例声明' },
+      { name: 'fit', type: 'cover | contain', description: '有了 aspect 后图怎么填：cover=填满并裁切，contain=完整显示、留底色；不给 aspect 时无效果', default: 'cover' },
     ],
+    notes:
+      '比例走 **`<img>` + `aspect-ratio` + `object-fit`**（不是背景图）：只有 img 才有 `alt` 与微信的点击看大图。' +
+      '代价：`object-fit` 一旦在读者端被丢掉，图会被**拉变形**（人变胖/变瘦）—— 这是该路线的失败信号；背景图路线（B）的失败信号是整块不显示。两条的实测对比见 docs/design/poster-layout.md §35.16 ②。',
   },
   {
     name: 'gallery',
@@ -436,6 +441,66 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       '只靠 `writing-mode: vertical-rl` 一条：中文默认直立，不需要 `text-orientation`（该属性在微信白名单里未验）。' +
       '英文/数字会被旋转 90°，写标题用中文。',
   },
+  {
+    name: 'fold',
+    category: 'structure',
+    summary: '竖向折叠：给一个固定高度，超出的内容在框内上滑阅览，底边渐隐提示「还有内容」（长主创名单 / 演员简介的高频手法）。',
+    example: `:::fold{height="200px" hint="向上滑动查看"}
+### 主创名单
+
+- 导演｜某某某
+- 编剧｜某某某
+- 摄影｜某某某
+
+……一直排到十行以上，超出 200px 的部分就会折叠起来。
+:::`,
+    props: [
+      { name: 'height', type: 'css 长度', description: '折叠高度（如 200 / 200px / 40vh）；**不给就不折叠**，正常流式展开、不输出任何 overflow', default: '不折叠' },
+      { name: 'fade', type: 'css 长度', description: '底边渐隐高度；fade=false 关掉（关掉后读者看不出还有内容）', default: '56px' },
+      { name: 'fade-color', type: '颜色', description: '渐隐到的颜色，应该等于周围底色（给了 bg 就默认跟 bg）', default: '白色 / bg' },
+      { name: 'hint', type: 'text', description: '提示文案；hint=false 关掉', default: '向上滑动查看' },
+      { name: 'hint-color', type: '颜色', description: '提示文案颜色（深色块里要传）', default: '主题弱文本色' },
+      { name: 'bg', type: '颜色', description: '折叠块自己的底色（渐隐色会跟着它走）' },
+      { name: 'gap', type: 'css 长度', description: '容器下外边距', default: '主题块间距' },
+    ],
+    notes:
+      '`<details>` 在微信端不可用（被剥到只剩 `<summary>`），所以折叠的真实做法是 **固定高度 + overflow-y:auto + 底边渐隐**。' +
+      '滚动容器与 `:::hscroll` v2 同构（inline-block + width:100% + vertical-align:top），overflow-x/y 必须成对给；' +
+      '**滚动容器上不要加 border-radius**（会把内容按圆角裁掉，想要圆角就套一层 `:::bleed{radius}`）。' +
+      '渐隐层是兄弟层 + 负 margin-top + transform:translateZ(0)，不用 position。' +
+      '真机待验：能不能用手指在框内滑动、底部那条渐隐是否拦住了触摸（docs/design/poster-layout.md §35.17）。',
+  },
+  {
+    name: 'hero',
+    category: 'structure',
+    summary: '图上叠字：图片做底、文字按正常流排在它上面（background-image + padding/flex 定位，不用 position），自带压暗层。',
+    example: `:::hero{image="https://example.com/photo.jpg" height="420px" align="end" scrim="0.5"}
+### 标题压在图上下半部
+
+副标题也在这里，文字是可搜可改的真文本。
+:::`,
+    props: [
+      { name: 'image', type: 'url', description: '背景图地址（发布时自动搬到素材库；外链不搬 = 读者端整块白）' },
+      { name: 'height', type: 'css 长度', description: '最小高度（输出 min-height：文字多了宁可整块变高，也不把文字裁掉）' },
+      { name: 'aspect', type: '比例', description: '用比例算高度（如 16/9、4/5）；与 height 同时给时两个都生效' },
+      { name: 'align', type: 'start | center | end', description: '文字块的垂直位置：顶部 / 居中 / 底部（用 flex 对齐，不用 position）', default: 'end' },
+      { name: 'scrim', type: 'number', description: '压暗强度 0~1（linear-gradient 压在图上面）；scrim=0 就不出压暗层，字可能看不清', default: '0.45' },
+      { name: 'fg', type: '颜色', description: '字色（默认有图=白、无图=按底色取黑白）' },
+      { name: 'tone', type: TONE_CHOICES, description: '无图时的底色来源（退化成纯色块屏）', default: 'dark' },
+      { name: 'bg', type: '颜色', description: '显式底色（兼作图的兜底色）' },
+      { name: 'pad', type: 'css 简写', description: '内边距（文字的边距也靠它，不用 position）', default: '28px 24px' },
+      { name: 'radius', type: 'css 长度', description: '圆角（给了才开裁切）' },
+      { name: 'edge', type: 'boolean | screen | number', description: '是否左右出血到容器边缘（同 :::bleed）', default: 'false' },
+      { name: 'recolor', type: 'boolean', description: '是否把正文统一改成 fg 字色；嵌套组件子树不动', default: 'true' },
+      { name: 'flush', type: 'boolean', description: '是否把内部裸图片铺平（清零主题加上的外边距/描边）', default: 'true' },
+      { name: 'gap', type: 'css 长度', description: '容器下外边距', default: '主题块间距' },
+    ],
+    notes:
+      '`position` 被草稿 API 整条过滤，所以「字压图上」不是定位，而是 **background-image + background-size:cover 的容器 + 普通子节点**：文字仍可搜、可选中、可改。' +
+      '压暗层是多层背景的第一层 —— CSS 里**第一层画在最上面**，把 url 写在前头等于把压暗层藏到图后面（v5 probe 两种层序并排验过）。' +
+      '缺图时退化成纯色块屏（同 `:::screen`），不留空白。' +
+      '背景图 URL 由 publisher 的 relocate 一并搬运（它既改 `<img src>` 也改 `background-image:url(...)`）；搬不到就是整块不显示。',
+  },
 
   // ---------------- 装饰 ----------------
   {
@@ -678,6 +743,8 @@ export const COMPONENT_SLOTS: Record<string, string[]> = {
   col: ['root', '*', 'body'],
   hscroll: ['root', '*', 'body', 'hint'],
   vtext: ['root', '*', 'body'],
+  fold: ['root', '*', 'body', 'hint'],
+  hero: ['root', '*', 'body'],
 }
 
 /** 取某组件支持的寻址键；未登记则返回通用的 root / *。 */

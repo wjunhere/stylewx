@@ -16,9 +16,9 @@
  * 所以色块里的 Markdown 正文不会继承色块的字色。`screen` 因此在渲染后统一改写正文的字色
  * （嵌套组件子树跳过，它们自带配色）—— 否则深色块里的正文必然是一片糊。
  */
-import { boolProp, css, escapeAttr, escapeHtml, numProp, prop } from '../style.js'
+import { boolProp, css, escapeAttr, escapeHtml, lengthOf, numProp, prop, ratioOf } from '../style.js'
 import type { StyleMap } from '../style.js'
-import { contrastText, darken } from '../color.js'
+import { alpha, contrastText, darken } from '../color.js'
 import { resolveTone } from '../palette.js'
 import { parseImages } from './media.js'
 import { unified } from 'unified'
@@ -142,6 +142,37 @@ function degOf(raw: string | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined
 }
 
+/** `0.45` / `45%` → 0.45；非法返回 undefined。 */
+function amountOf(raw: string | undefined): number | undefined {
+  if (!raw) return undefined
+  const v = raw.trim()
+  const pct = /^(\d+(?:\.\d+)?)%$/.exec(v)
+  const n = pct ? Number(pct[1]) / 100 : Number(v)
+  if (!Number.isFinite(n)) return undefined
+  return Math.max(0, Math.min(1, n))
+}
+
+/**
+ * 背景图 URL 写进 CSS：**一律不加引号**，并把会弄坏 `url()` 的字符转成百分号编码。
+ *
+ * 两条都是实测逼出来的（v5 probe，§35.16 ②）：
+ * ① 外层是 `style="…"`，`url("...")` 里的双引号会直接把属性提前闭合（渲染器裸拼字符串，不过 `escapeAttr`）；
+ * ② 就算换成 `url('...')` 也活不下去 —— **带引号的 url 会让微信把整条 style 属性清空**
+ *   （数字实体 `&#x22;` 与单引号字面量都中招；不加引号或 `&quot;` 才存活）。
+ * 所以这里只写 `url(<url>)`，把 `( ) ' " 空白 ; \` 这类字符换成 %XX。
+ * 微信自己会把 mmbiz 地址改写成带 `&quot;` 的形式并存下来，不需要我们操心。
+ */
+function cssUrl(raw: string): string {
+  return `url(${encodeUrlForCss(raw)})`
+}
+
+/** `url()` 不加引号时不能出现的字符 → 百分号编码（mmbiz 地址里不会出现，但本地路径 / 带参外链可能有）。 */
+function encodeUrlForCss(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[()'"\s;\\]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)
+}
+
 /**
  * `fill` 参数 → 「一屏高度」的声明串（空串 = 不输出）。
  *
@@ -239,6 +270,8 @@ interface BodyOptions {
   recolor?: boolean
   /** 是否把裸图片铺平（见 flushImages）。 */
   flush?: boolean
+  /** 已渲染好的正文（调用方需要先看一眼内容时用，避免把子节点渲两遍）。 */
+  content?: string
 }
 
 /**
@@ -250,7 +283,7 @@ interface BodyOptions {
  * 全幅图会带上一圈 40px 白边。
  */
 function layoutBody(node: ComponentNode, ctx: RenderContext, options: BodyOptions = {}): string {
-  const raw = ctx.renderChildren(node)
+  const raw = options.content ?? ctx.renderChildren(node)
   if (!raw.trim()) return ''
   const flushed = options.flush ? flushImages(raw) : raw
   const fg = options.fg ?? ''
@@ -815,6 +848,224 @@ function renderVtext(node: ComponentNode, ctx: RenderContext): string {
   )
 }
 
+// ---------------------------------------------------------------- fold
+
+/** `:::fold` 的默认底边渐隐高度（px）。 */
+const FOLD_FADE_PX = 56
+
+/**
+ * 竖向折叠 / 上滑阅览：**固定高度 + `overflow-y:auto` + 底边渐隐**。
+ *
+ * 为什么不是 `<details>`：微信会把 `<details>` 剥到只剩 `<summary>`（`COMPONENTS.md` §2），
+ * 点击展开这条路在正文里根本不通。真实的公众号做法是「给它一个高度，超出的部分让它自己滚」——
+ * 读者看到底边被渐隐吃掉一半的文字，就知道还能往上滑。
+ *
+ * 结构**逐字照抄 hscroll v2 的成功经验**（§35.10：那一版与一篇真机可滑的文章同构）：
+ *
+ * | 层 | 写法 | 不能改的理由 |
+ * |---|---|---|
+ * | 滚动容器 | `display:inline-block` + `width:100%` + `vertical-align:top` + `overflow-y:auto` + `overflow-x:hidden` | 微信内核里 v1 那种 flex 容器 + `flex:none` 子项不产生可滚区域；`overflow` **必须成对给**（只给 `-y` 会被读者端补出横向滚动条） |
+ * | 渐隐层 | `background-image:linear-gradient(…)` + `margin-top:-H` + `transform:translateZ(0)` + `pointer-events:none` | 不用 `position`（会被整条过滤）；`transform` 把它提升为层叠上下文，才画得在**文字之上**（§35.13 的同一条绘制阶段规则）；`pointer-events:none` 让底部那条照样能被手指拖 |
+ * | 提示 | 普通块，`text-align:center` | 只是文案，不需要手感 |
+ *
+ * **滚动容器上不放 `border-radius`**：它会把滚动内容按圆角裁掉，第一行/最后一行文字被啃出缺口。
+ * 代价与逃生口：想要圆角就套一层 `:::bleed{radius}`，把圆角写在**外层**（外层不滚）。
+ *
+ * 退化：不给 `height` → 正常流式展开，**一条 `overflow` 都不输出**。
+ * 折叠高度是**显式声明**的，和 `hscroll{scroll}` 是同一条规矩。
+ *
+ * 边界：`overflow-y:auto` 能不能真的用手指滑、`pointer-events:none` 会不会被过滤，
+ * 本仓库只能验「属性存活 + 本地几何」，真机待验（§35.17）。
+ */
+function renderFold(node: ComponentNode, ctx: RenderContext): string {
+  const p = node.props
+  const palette = ctx.palette
+  const height = lengthOf(prop(p, 'height'))
+  const gap = prop(p, 'gap', palette.blockGap)
+  const bg = prop(p, 'bg')
+
+  const rootStyle = css({ margin: `0 0 ${gap}`, 'background-color': bg || undefined })
+  // 子节点只渲一遍：先看一眼有没有内容，再决定包成哪种容器。
+  const inner = ctx.renderChildren(node)
+  if (!inner.trim()) return ''
+
+  // 退化：不给折叠高度 = 正常流式。不输出任何 overflow，也不留渐隐与提示。
+  if (!height) {
+    const asked = prop(p, 'height')
+    if (asked && !['false', 'none', 'off', '0'].includes(asked.trim().toLowerCase())) {
+      ctx.diagnostics.push({
+        level: 'warning',
+        component: 'fold',
+        message: `折叠高度「${asked}」不是可用的 CSS 长度（收 220 / 220px / 40vh 这类），已按普通流式展开、不折叠。`,
+      })
+    }
+    return `<section style="${rootStyle}">${layoutBody(node, ctx, { flush: true, content: inner })}</section>`
+  }
+
+  const scroller = layoutBody(node, ctx, {
+    content: inner,
+    style: {
+      // 三层结构的第一层：与 hscroll v2 同构（inline-block + width:100% + vertical-align:top）。
+      display: 'inline-block',
+      width: '100%',
+      'vertical-align': 'top',
+      height,
+      // 成对给：只写 overflow-y 时读者端会替我们补一条横向滚动条。
+      'overflow-y': 'auto',
+      'overflow-x': 'hidden',
+      'box-sizing': 'border-box',
+    },
+    flush: true,
+  })
+
+  const fade = foldFadeLayer(prop(p, 'fade'), prop(p, 'fade-color') || bg || '#ffffff')
+
+  const hintRaw = prop(p, 'hint', '向上滑动查看').trim()
+  const hintText = hintRaw === '' || hintRaw.toLowerCase() === 'true' ? '向上滑动查看' : hintRaw
+  const showHint = !['false', 'none', 'off', '0'].includes(hintText.toLowerCase())
+  const hint = showHint
+    ? `<section${ctx.slot('hint')} style="${css({
+        'font-size': '12px',
+        color: prop(p, 'hint-color', palette.weak),
+        'text-align': 'center',
+        'line-height': '1.6',
+        'margin-top': '8px',
+      })}">${escapeHtml(hintText)}</section>`
+    : ''
+
+  return `<section style="${rootStyle}">${scroller}${fade}${hint}</section>`
+}
+
+/**
+ * 底边渐隐层：**兄弟层**压在滚动容器下沿，不用 `position`。
+ *
+ * 两个数字必须一致：`height` 与 `margin-top` 都是同一个渐隐高度 —— 这样它只覆盖最后 H px，
+ * 且后续内容仍然从滚动容器底边开始（负外边距把整块抬上去，盒底正好落在容器底边）。
+ * `transform:translateZ(0)` 不是装饰：非定位块的背景绘制阶段早于前一个块的行内内容，
+ * 没有它这条渐变会画在文字**下面**，等于什么都没干（§35.13 的同一条规则）。
+ */
+function foldFadeLayer(raw: string | undefined, color: string): string {
+  const v = (raw ?? '').trim().toLowerCase()
+  if (v === 'false' || v === 'none' || v === 'off') return ''
+  // 没给 → 默认渐隐；给了 → 按它自己（`0` 也算关掉）。
+  const height = v === '' ? `${FOLD_FADE_PX}px` : lengthOf(raw)
+  if (!height) return ''
+  // 渐隐到「和周围底色一样」：起点全透明、终点实色。透明态用同一个色的 0 透明度，
+  // 避免在深底上渐出灰白 —— 暖色低透明度与底色混色必脏（AGENTS.md 铁律⑩的同类问题）。
+  const gradient = `linear-gradient(to bottom, ${alpha(color, 0)} 0%, ${alpha(color, 0.86)} 62%, ${color} 100%)`
+  return `<section style="${css({
+    height,
+    'margin-top': `-${height}`,
+    'background-image': gradient,
+    transform: 'translateZ(0)',
+    'pointer-events': 'none',
+  })}"></section>`
+}
+
+// ---------------------------------------------------------------- hero
+
+/**
+ * 图上叠字（海报最常见的构图）：**图片做底，文字按正常流排在它上面**。
+ *
+ * `position` 在微信草稿 API 层就被整条过滤（`css-whitelist.ts` 的 BANNED），所以「文字压在图上的蒙层」
+ * 唯一可靠的做法不是定位，而是：一块 `background-image` + `background-size:cover` 的容器，
+ * 文字是它的**普通子节点**，用 `padding` 与 `flex` 定位。文字仍可搜、可选中、可改。
+ *
+ * 可读性层 = 多层背景里的第一层（`linear-gradient` 压在 `url()` **上面**）。
+ * 层序不是自由的：CSS 里**第一层画在最上面**，把 url 写在前头等于把压暗层藏到图后面 ——
+ * 除非图本身透明，否则那一层完全看不见（v5 probe 把两种层序并排摆着验）。
+ *
+ * 缺图时退化成**纯色块屏**（同 `:::screen` 的做法），不留一块空白。
+ *
+ * 图片 URL 由 publisher 的 relocate 搬运：它既改 `<img src>`，也改 `background-image` 里的
+ * `url(...)`（§35.16 ④）。漏掉这条，背景图在读者端**整块不显示**（外链被微信清洗），
+ * 而草稿 API 回读一切正常 —— 属于「本地全绿、真机白板」那一类，所以做成了管线里的硬要求。
+ */
+function renderHero(node: ComponentNode, ctx: RenderContext): string {
+  const p = node.props
+  const palette = ctx.palette
+  const tone = resolveTone(prop(p, 'tone', 'dark'), palette)
+  const image = (prop(p, 'image') || prop(p, 'src')).trim()
+  const bg = prop(p, 'bg')
+  const fg = prop(p, 'fg')
+  const height = lengthOf(prop(p, 'height'))
+  const aspectRaw = prop(p, 'aspect')
+  const aspect = ratioOf(aspectRaw)
+  const align = prop(p, 'align', 'end')
+  const scrimAmount = amountOf(prop(p, 'scrim', '0.45')) ?? 0
+  const gap = prop(p, 'gap', palette.blockGap)
+  const pad = prop(p, 'pad', '28px 24px')
+  const radius = prop(p, 'radius', '0')
+  const inset = bleedInset(prop(p, 'edge'), palette, ctx, 'hero')
+
+  // 比例写歪了就明说，然后按「没给」处理（不猜一个占位比例）。
+  if (aspectRaw && !aspect) {
+    ctx.diagnostics.push({
+      level: 'warning',
+      component: 'hero',
+      message: `比例「${aspectRaw}」无法解析（收 9/16、16:9、1 这类），已忽略比例、按内容高度排版。`,
+    })
+  }
+
+  const backgroundColor = bg || tone.base
+  const color = fg || (image ? '#ffffff' : contrastText(backgroundColor))
+
+  // 层序：压暗层在前 = 画在最上面。第二层才是图。
+  // 没有图时**不叠压暗层**：那时底色本身就是设计（`tone` / `bg`），再压一层黑就把它弄脏了。
+  const layers: string[] = []
+  if (image && scrimAmount > 0) layers.push(scrimGradient(scrimAmount, align))
+  if (image) layers.push(cssUrl(image))
+
+  const body = layoutBody(node, ctx, {
+    fg: color,
+    recolor: boolProp(p, 'recolor', true),
+    flush: boolProp(p, 'flush', true),
+    style: { width: '100%' },
+  })
+  if (!body.trim()) return ''
+
+  const outer = css({
+    display: 'flex',
+    'flex-direction': 'column',
+    // 文字位置用 flex 对齐实现，不用 position：start=顶部 / center=居中 / end=底部。
+    'justify-content': align === 'start' ? 'flex-start' : align === 'center' ? 'center' : 'flex-end',
+    'box-sizing': 'border-box',
+    margin: `0 0 ${gap}`,
+    'margin-left': inset !== 0 ? `-${inset}px` : undefined,
+    'margin-right': inset !== 0 ? `-${inset}px` : undefined,
+    'max-width': bleedMaxWidth(inset),
+    padding: pad,
+    // 高度用 `min-height` 而不是 `height`：文字比图长时宁可整块变高，也不把文字裁掉一截。
+    'min-height': height || undefined,
+    'aspect-ratio': aspect || undefined,
+    'background-color': backgroundColor,
+    'background-image': layers.length ? layers.join(', ') : undefined,
+    // 多层背景共用一组铺放参数：cover 让图铺满、居中裁切。
+    'background-size': image ? 'cover' : undefined,
+    'background-position': image ? 'center' : undefined,
+    'background-repeat': image ? 'no-repeat' : undefined,
+    'border-radius': radius !== '0' ? radius : undefined,
+    overflow: radius !== '0' ? 'hidden' : undefined,
+    color,
+  })
+
+  return `<section style="${outer}">${body}</section>`
+}
+
+/**
+ * 压暗层：文字坐在哪一端，哪一端就更暗。
+ *
+ * 只做「方向 + 强度」，不做花哨的双向渐晕：海报里的对比度是可以算出来的，
+ * 读者也不知道我们用的哪条曲线 —— 能一眼看出「暗得够不够」才是要的。
+ */
+function scrimGradient(amount: number, align: string): string {
+  const strong = alpha('#000000', amount)
+  const weak = alpha('#000000', amount * 0.28)
+  if (align === 'start') return `linear-gradient(to bottom, ${strong} 0%, ${weak} 100%)`
+  if (align === 'center') return `linear-gradient(to bottom, ${strong} 0%, ${strong} 100%)`
+  return `linear-gradient(to bottom, ${weak} 0%, ${strong} 100%)`
+}
+
 export const posterComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {
   bleed: renderBleed,
   screen: renderScreen,
@@ -823,4 +1074,6 @@ export const posterComponents: Record<string, (node: ComponentNode, ctx: RenderC
   col: renderCol,
   hscroll: renderHscroll,
   vtext: renderVtext,
+  fold: renderFold,
+  hero: renderHero,
 }
