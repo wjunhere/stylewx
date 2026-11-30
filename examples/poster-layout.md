@@ -83,7 +83,7 @@
 - `item`：每项占容器宽度的百分比（默认 78；张数多少都不用改常量）；
 - `hint` / `hint-color`：滑动提示文案（静态字，读者端只能靠它知道这排能滑）；
 - `edge`：贴到容器边缘（同 `:::bleed`）；
-- **真机已验证**（Android，§35.10）：v2 的 inline-block 结构滑得动；v1 的 flex 轨道滑不动，已废弃。
+- **Android 已验**（小米 HyperOS / 微信 Android 客户端，单机单次，§35.10 / §35.14）：v2 的 inline-block 结构真机滑得动；v1 的 flex 轨道滑不动，已废弃。**iOS 未验**。
 - `edge="screen"`：目标是**屏幕边**（= 主题页边距 + 读者端 chrome **22**，Android 标定；22px 页边距得 44，24px 得 46）。
 
 ## 一屏高度（`fill` / `min-height` / `aspect`）

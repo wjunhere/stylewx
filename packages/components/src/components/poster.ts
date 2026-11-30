@@ -181,8 +181,9 @@ function encodeUrlForCss(raw: string): string {
  * - `fill="svh"`：`min-height:100svh`（视口被浏览器 chrome 挤压时的「小」高度）。
  * - 其它 / 缺省：不输出。
  *
- * **误差来源（真机未验，§35.11）**：`vh` 指的是**布局视口**。微信阅读页里它可能包含顶部导航/状态栏，
- * 于是「100vh」比读者实际看到的那一屏高。高多少只能真机量。
+ * **平台：Android 已验（单机单次，§35.11）**：`vh` 指的是**布局视口** = 阅读区（屏幕扣掉状态栏与
+ * 微信导航栏），所以 `100vh` ≈ 阅读区高度、**不需要额外扣减** —— 早先预测「比看到的一屏高
+ * 60–100px」方向是错的，§35.11 已修正。iOS 未验。
  */
 function fillDeclarations(raw: string | undefined): string {
   const v = (raw ?? '').trim().toLowerCase()
@@ -686,7 +687,8 @@ function bleedMaxWidth(inset: number): string | undefined {
  * 退化（三条都退）：没写 `scroll` / 只有一张图 / 正文里没图片。
  * 横向滑动是**显式声明**的，与其它原语「不给参数就是普通流式」是同一条规矩。
  *
- * 边界：本仓库验不了真机手感（§35.10）。
+ * 平台：**Android 已验**（小米 HyperOS / 微信 Android 客户端，单机单次，§35.14）—— v2 真机滑得动；
+ * **iOS 未验**。本仓库仍验不了读者端手感（§35.10）。
  */
 function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
   const p = node.props
@@ -741,7 +743,7 @@ function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
     return `<section style="${rootStyle}"><section data-swx-body="1"${ctx.slot('body')}>${items}</section></section>`
   }
 
-  // 横向画廊（v2）：结构见函数头注释，与真机可滑的已发布文章逐字一致。
+  // 横向画廊（v2）：结构见函数头注释，与真机可滑的已发布文章逐字一致（Android 真机已验，单机单次）。
   const trackWidth = Math.round(images.length * item * 100) / 100
   // 向下取整：N 项 × width 一定 ≤ 100%，否则亚像素舍入会让最后一项被轨道裁掉。
   const itemWidth = Math.floor((100 / images.length) * 1000) / 1000
@@ -860,7 +862,7 @@ const FOLD_FADE_PX = 56
  * 点击展开这条路在正文里根本不通。真实的公众号做法是「给它一个高度，超出的部分让它自己滚」——
  * 读者看到底边被渐隐吃掉一半的文字，就知道还能往上滑。
  *
- * 结构**逐字照抄 hscroll v2 的成功经验**（§35.10：那一版与一篇真机可滑的文章同构）：
+ * 结构**逐字照抄 hscroll v2 的成功经验**（§35.10：那一版已在 Android 真机确认能滑）：
  *
  * | 层 | 写法 | 不能改的理由 |
  * |---|---|---|
@@ -873,6 +875,9 @@ const FOLD_FADE_PX = 56
  *
  * 退化：不给 `height` → 正常流式展开，**一条 `overflow` 都不输出**。
  * 折叠高度是**显式声明**的，和 `hscroll{scroll}` 是同一条规矩。
+ *
+ * 里面可以再放 `:::hscroll`（**结构允许**：两层轴不同、本地几何互不干扰），但真机手势落点未验；
+ * `hscroll{edge}` 会被本容器的 `overflow-x:hidden` 裁掉（§35.17）。
  *
  * 平台：**Android 已验**（小米 HyperOS / 微信 Android 客户端，单机单次，2026-11-30）——
  * 手指在框内能上滑到底，渐隐层没拦住触摸，`overflow-y:auto` 与 `pointer-events:none` 都按预期工作。

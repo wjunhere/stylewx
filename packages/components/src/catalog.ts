@@ -113,7 +113,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       '结构逐字对照一篇**真机确认可滑**的已发布文章（docs/design/poster-layout.md §35.10）：' +
       '滚动容器 inline-block + width:100%，轨道 overflow:hidden + width:N% + max-width:N% !important，子项 inline-block + width:100/张数%。' +
       '轨道上那行 max-width 不能删 —— 读者端会把超过 100% 的 width 夹回去，夹了就没有可滚的余地（v1 就是这样真机不滑的）。' +
-      '本仓库**验不了真机手感**：只保证结构同构、属性存活与退化行为；发布后需真人拿手机预览确认。',
+      '平台：**Android 已验**（小米 HyperOS / 微信 Android 客户端，单机单次）—— v2 结构真机滑得动；**iOS 未验**，换机型 / 微信版本要重新确认。本仓库仍验不了读者端手感：只保证结构同构、属性存活与退化行为。',
   },
   {
     name: 'image-card',
@@ -468,7 +468,8 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       '滚动容器与 `:::hscroll` v2 同构（inline-block + width:100% + vertical-align:top），overflow-x/y 必须成对给；' +
       '**滚动容器上不要加 border-radius**（会把内容按圆角裁掉，想要圆角就套一层 `:::bleed{radius}`）。' +
       '渐隐层是兄弟层 + 负 margin-top + transform:translateZ(0)，不用 position。' +
-      '**平台：Android 已验**（小米 HyperOS / 微信 Android 客户端，单机单次）：手指在框内能上滑到底、底部渐隐层没拦住触摸；iOS 未验（docs/design/poster-layout.md §35.17）。',
+      '**平台：Android 已验**（小米 HyperOS / 微信 Android 客户端，单机单次）：手指在框内能上滑到底、底部渐隐层没拦住触摸；iOS 未验（docs/design/poster-layout.md §35.17）。' +
+      '里面可以再放 `:::hscroll`（结构允许：两层轴不同、本地几何互不干扰），但真机手势落点未验；`hscroll{edge}` 会被本容器的 overflow-x:hidden 裁掉（§35.17）。',
   },
   {
     name: 'hero',
