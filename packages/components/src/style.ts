@@ -57,3 +57,37 @@ export function numProp(props: Record<string, string>, key: string, fallback: nu
 export function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
+
+/**
+ * 尺寸参数 → CSS 长度：`220` / `220px` / `40vh` 都收，其它返回 undefined（**不猜**）。
+ *
+ * 不给单位按 px（和本项目其它尺寸参数一致）。`false` / `none` / `off` / `0` 一律当「没给」。
+ * 写成 `style.ts` 而不是某个组件里：`:::fold{height}` / `:::hero{height}` / `:::image{aspect}`
+ * 都需要同一套解析，两份必然锈。
+ */
+export function lengthOf(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const v = raw.trim()
+  if (['false', 'none', 'off', '0'].includes(v.toLowerCase())) return undefined
+  const m = /^(\d+(?:\.\d+)?)(px|vh|vw|rem|em)?$/.exec(v)
+  if (!m) return undefined
+  return `${m[1]}${m[2] ?? 'px'}`
+}
+
+/**
+ * 比例参数 → `aspect-ratio` 的值：`9/16` / `9:16` / `0.75` 规范化后返回，非法返回 undefined。
+ *
+ * **不猜**：解析不出来就当没给（退化到「按原图 / 按内容」）。比例绝不写成常量 ——
+ * 海报的节奏由图片比例决定，写死一个值等于把版式钉死。
+ */
+export function ratioOf(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const m = /^(\d+(?:\.\d+)?)(?:[/:](\d+(?:\.\d+)?))?$/.exec(raw.trim().replace(/\s+/g, ''))
+  if (!m) return undefined
+  const a = Number(m[1])
+  if (!Number.isFinite(a) || a <= 0) return undefined
+  if (m[2] === undefined) return m[1] as string
+  const b = Number(m[2])
+  if (!Number.isFinite(b) || b <= 0) return undefined
+  return `${m[1]}/${m[2]}`
+}

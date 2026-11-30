@@ -468,6 +468,49 @@ describe('search 推荐搜索占位组件', () => {
   })
 })
 
+describe('image 的 aspect：图片比例（路线 A：img + aspect-ratio + object-fit）', () => {
+  const imgStyle = (html: string): string => /<img [^>]*style="([^"]*)"/.exec(html)?.[1] ?? ''
+
+  it('不给 aspect：不输出任何比例声明（行为与加参数之前一致）', () => {
+    const html = render(':::image{src="https://x/a.jpg"}\n:::')
+    expect(html).not.toContain('aspect-ratio')
+    expect(imgStyle(html)).toContain('width:100%')
+    // 旧的 object-fit 声明保留（无高度约束时它无效果，但也不能动旧产物）
+    expect(imgStyle(html)).toContain('object-fit:cover')
+  })
+
+  it('aspect 生效：`9/16` 与 `16:9` 都规范化成 CSS 的 `a/b`', () => {
+    expect(imgStyle(render(':::image{src="https://x/a.jpg" aspect="9/16"}\n:::'))).toContain('aspect-ratio:9/16')
+    expect(imgStyle(render(':::image{src="https://x/a.jpg" aspect="16:9"}\n:::'))).toContain('aspect-ratio:16/9')
+    expect(imgStyle(render(':::image{src="https://x/a.jpg" aspect="1"}\n:::'))).toContain('aspect-ratio:1')
+  })
+
+  it('fit 控制图怎么填：cover 裁切 / contain 完整显示', () => {
+    expect(imgStyle(render(':::image{src="https://x/a.jpg" aspect="4/3"}\n:::'))).toContain('object-fit:cover')
+    expect(imgStyle(render(':::image{src="https://x/a.jpg" aspect="4/3" fit="contain"}\n:::'))).toContain('object-fit:contain')
+  })
+
+  it('比例写歪了：忽略比例并报诊断（不静默输出一条无效声明）', () => {
+    const ctx = makeCtx()
+    const html = render(':::image{src="https://x/a.jpg" aspect="宽扁"}\n:::', ctx)
+    expect(html).not.toContain('aspect-ratio')
+    const warnings = ctx.diagnostics.filter((d) => d.component === 'image')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.message).toContain('宽扁')
+  })
+
+  it('仍然是 img，不是背景图：alt 与点击看大图都靠它', () => {
+    const html = render(':::image{src="https://x/a.jpg" alt="一张图" aspect="9/16"}\n:::')
+    expect(html).toContain('<img ')
+    expect(html).toContain('alt="一张图"')
+    expect(html).not.toContain('background-image')
+  })
+
+  it('不产生任何 position 声明', () => {
+    expect(render(':::image{src="https://x/a.jpg" aspect="3/4" rounded="true"}\n:::')).not.toContain('position:')
+  })
+})
+
 describe('组件样式覆盖（root / * / 语义槽位）', () => {
   // 每个组件一份「把所有部位都写出来」的样本，确保登记表里的槽位都真的可达
   const SLOT_SAMPLES: Record<string, string> = {
@@ -478,6 +521,15 @@ describe('组件样式覆盖（root / * / 语义槽位）', () => {
     image: ':::image{src="https://x/a.jpg" caption="图注"}\n:::',
     'end-card': ':::end-card{title="标题" footer="页脚"}\n正文\n:::',
     follow: ':::follow{title="标题" footer="页脚"}\n正文\n:::',
+    bleed: ':::bleed{edge="true"}\n正文\n:::',
+    screen: ':::screen{eyebrow="眉标" title="标题" subtitle="副标题"}\n正文\n:::',
+    overlap: ':::overlap{pull="auto"}\n正文\n:::',
+    split: '::::split{gap="0"}\n:::col{span="6"}\n左\n:::\n:::col{span="4"}\n右\n:::\n::::',
+    col: ':::col\n正文\n:::',
+    hscroll: ':::hscroll{scroll="true" hint="左右滑动"}\n![一](https://x/1.jpg)\n![二](https://x/2.jpg)\n:::',
+    vtext: ':::vtext{height="200px"}\n竖排标题\n:::',
+    fold: ':::fold{height="120px" hint="向上滑动"}\n正文\n:::',
+    hero: ':::hero{image="https://x/a.jpg" height="200px"}\n正文\n:::',
   }
 
   it('登记表里的每个组件都有覆盖全部部位的测试样本（防止漏测）', () => {

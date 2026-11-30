@@ -178,6 +178,13 @@ export const CSS_PROPERTY_GRAY: ReadonlySet<string> = new Set([
   'background-origin',
   'background-clip',
   'background-attachment',
+
+  // ---- 尺寸比例（v5 实测回填）----
+  // `aspect-ratio` 原本不在任何一档（归 unknown，逐条报警），但草稿 API 实测**原样保留**
+  // （§35.11 的 v3 稿），Android 真机也确认生效。它是「一屏高度 / 图片比例」的基础，
+  // 每篇用到 `:::screen{aspect}` / `:::image{aspect}` / `:::hero{aspect}` 的文章都会被刷一堆
+  // 「未纳入已知白名单」—— 那种噪声会让人忽略真正的警告。iOS 未验，所以只放 GRAY，不放 SAFE。
+  'aspect-ratio',
 ])
 
 /**
@@ -234,7 +241,10 @@ export function isCssPropertyAllowed(property: string): boolean {
 export function findUnsafeCssValue(value: string): string | null {
   const v = value.trim().toLowerCase()
   if (v.includes('!important')) {
-    return '包含 !important，微信编辑器/渲染端行为不稳定，建议移除改用更具体的属性覆盖。'
+    return (
+      '包含 !important，微信对它的保留不稳定，优先改用更具体的属性覆盖。' +
+      '只有实测有据时才用 —— 例：横向画廊轨道必须用 max-width !important 顶掉读者端的 max-width:100%（见 docs/design/poster-layout.md §35.10）。'
+    )
   }
   const urlMatch = value.match(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/)
   if (urlMatch) {

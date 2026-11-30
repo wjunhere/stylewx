@@ -45,6 +45,8 @@
 | `apps/mcp-server/scripts/probe-search-keyword-limit.mjs` | 搜索关键词限制矩阵：定位到「16 单位、全角算 2」（汉字 8 / 英文 16）。会写多条草稿并自删 |
 | `apps/mcp-server/scripts/probe-search-save-debug.mjs` | 保存失败诊断：抓平台浮层报错（首次发现关键词超限就是这样）。只诊断 |
 | `packages/preview/scripts/ui-shots.mjs` | 编辑器 19 个面（主界面 / 浮层 / 7 弹窗 / 空态 / 窄屏 / toast）各拍一张，改前后逐面对比 |
+| `apps/mcp-server/scripts/probe-wechat-poster-css.mjs` | **版式属性存活实测**（§35.4）：逐项声明表 + 真实产物逐属性比对 + 横向画廊专项（§35.6）+ 一屏高度三块并排（§35.11）+ 出血阶梯 `-32…-56` 与 `edge="screen"`（§35.12）+ v5 的折叠 / 图片比例 / 图上叠字（§35.16）。**先跑 `poster-demo.mjs` 生成配图**（外链图会被微信整条删掉）。每次写一条标题带版本号的 [probe] 草稿，稿内首行有红框横幅；只让人回当轮那几件（v4：哪一档贴边 + 整页能不能左右晃；v5：F/G/H 各一条）。**两轮都已回**：v4 `-44px` 贴边、不晃不被裁（§35.15）；v5 三项全过（§35.17，Android 单机单次） |
+| `assets-src/poster-demo.mjs` | 海报 demo 全链：程序生成配图 → 渲染 `articles/poster-demo.md` → 整页/逐屏/横向画廊（含滚到最右）截图 → **打印版面数值**（出血坐标 / 重叠像素 / 横向溢出 / 层叠顺序命中 / 画廊可滚量·行数·宽高比）。375px 视口；换主题必跑 |
 | `packages/service/scripts/theme-sheet.mjs` | 主题样张：多套主题并排渲染成一张对比图（挑主题/改默认 block 后看效果）。需先 `pnpm build`；选 3777 以外的编辑器用 `EDITOR_URL=…` |
 | `packages/preview/scripts/capture-theme-library.mjs` | 重截 `docs/assets/theme-library.png`（需 3777 在跑；改了预置主题就要重跑） |
 

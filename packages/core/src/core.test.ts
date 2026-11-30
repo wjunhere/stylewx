@@ -290,6 +290,18 @@ describe('富组件（@stylewx/components 集成）', () => {
 :::
 `
 
+  it('内联 !important 不被内联阶段抹掉（横向画廊轨道靠它顶掉读者端的 max-width:100%）', () => {
+    // juice 默认 preserveImportant:false，会把超过重要标记悄悄删掉；
+    // 画廊轨道写了也等于没写，真机就不会滑（见 docs/design/poster-layout.md §35.10）。
+    const { html } = renderMarkdownToHtml(
+      ':::hscroll{scroll="true"}\n![一](https://mmbiz.qpic.cn/a.png)\n![二](https://mmbiz.qpic.cn/b.png)\n:::',
+      theme,
+    )
+    expect(html).toMatch(/max-width:156%\s*!important/)
+    expect(html).toContain('overflow-x:auto')
+    expect(html).not.toContain('display:flex')
+  })
+
   it('组件被渲染为 HTML，且主题色注入到组件内联样式', () => {
     const { html } = renderMarkdownToHtml(componentArticle, theme)
     expect(html).toContain('封面')

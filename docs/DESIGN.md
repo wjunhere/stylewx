@@ -10,6 +10,7 @@
 |---|---|---|
 | [`design/core.md`](./design/core.md) | §1–§8、§10 | 包边界（同构 / API 只在 publisher）、统一错误、测试策略、微信兼容白名单、已知限制 |
 | [`design/component-system.md`](./design/component-system.md) | §11、§14–§16 | 富组件库、小原语工作流、组件样式覆盖、agent 自造组件 |
+| [`design/poster-layout.md`](./design/poster-layout.md) | §35 | **版式原语**：铺满 / 叠压 / 色块屏 / 拼贴；微信端保留哪些版面属性 |
 | [`design/editor.md`](./design/editor.md) | §9、§12–§13、§17–§18、§24–§25 | 编辑器与主题库、HTML 回导、同步滚动、组件库页、Mermaid 出图、另存为 |
 | [`design/brand-system.md`](./design/brand-system.md) | §19、§21 | 品牌记忆（谁做设计）、六令牌品牌层、柔结构签名、品牌物料 |
 | [`design/publishing.md`](./design/publishing.md) | §20、§29 | 浏览器登录态发布、可编辑性判据、正文视频、草稿箱纪律 |

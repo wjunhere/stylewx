@@ -2,7 +2,7 @@
  * 图片类组件：image / gallery / image-card / carousel。
  * 图片 URL 保持原样输出，发布时由 publisher 统一搬运到微信素材库。
  */
-import { escapeAttr, escapeHtml, css, prop, boolProp, numProp } from '../style.js'
+import { escapeAttr, escapeHtml, css, prop, boolProp, numProp, ratioOf } from '../style.js'
 import { scrim } from '../palette.js'
 import { svgAnimate, svgRoot } from '../svg.js'
 import { truncateEm } from '../text.js'
@@ -52,12 +52,43 @@ function renderImage(node: ComponentNode, ctx: RenderContext): string {
   const width = prop(p, 'width', 'full')
   const overlay = prop(p, 'caption-position', prop(p, 'position', 'bar')) === 'overlay'
 
+  /**
+   * 比例（`aspect="9/16"`）：海报的节奏由图片比例决定。
+   *
+   * 实现路线选了 **A：`<img>` + `aspect-ratio` + `object-fit`**，不是背景图（B）。
+   * 两条都实测过（v5 probe，§35.16 ②）：
+   * - A 保留 `alt` 与微信的**点击看大图**（img 才有），代价是`object-fit` 一旦被丢掉，
+   *   图会被**拉变形**（失败信号很具体：人变胖/变瘦）；
+   * - B 不依赖 `object-fit`，但会丢 `alt` 与点击预览，而且 `background-image` 里的 URL
+   *   必须额外走 relocate 搬运 —— 搬不到就是**整块不显示**（比变形更难发现）。
+   *
+   * 真机：**Android 已验**（单机单次，2026-11-30，§35.17）——9:16 下 900×1100 的原图**被裁**、不是压扁；iOS 未验。
+   *
+   * 退化：不给 `aspect` → 一行比例声明都不输出，行为与加这个参数之前完全一致。
+   */
+  const aspectRaw = prop(p, 'aspect')
+  const aspect = ratioOf(aspectRaw)
+  if (aspectRaw && !aspect) {
+    ctx.diagnostics.push({
+      level: 'warning',
+      component: 'image',
+      message: `比例「${aspectRaw}」无法解析（收 9/16、16:9、1 这类），已忽略比例、按原图排版。`,
+    })
+  }
+  const fitRaw = prop(p, 'fit', 'cover').toLowerCase()
+  const fit = fitRaw === 'contain' ? 'contain' : 'cover'
+
   const imgStyle = css({
     width: '100%',
     display: 'block',
+    // 主题的 `img {}` 可能带描边/内边距（例如 bauhaus 的 3px 黑框）：内容盒下
+    // width:100% 会再叠上边框宽度，图片于是比正文宽 6px，手机上就是横向滚动。
+    'box-sizing': 'border-box',
     'border-radius': rounded ? palette.radius : '0',
     'box-shadow': shadow ? `0 8px 24px ${scrim(palette.primary, 0.18)}` : undefined,
-    'object-fit': prop(p, 'fit', 'cover') || undefined,
+    'object-fit': fit || undefined,
+    // 比例声明只在显式给了 aspect 时出现（与 :::screen{aspect} 同一条属性，Android 已验能生效）。
+    'aspect-ratio': aspect || undefined,
   })
 
   const img = `<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}"${ctx.slot('img')} style="${imgStyle}"/>`
@@ -123,6 +154,7 @@ function renderGallery(node: ComponentNode, ctx: RenderContext): string {
         `<img src="${escapeAttr(img.src)}" alt="${escapeAttr(img.alt)}" style="${css({
           width: '100%',
           display: 'block',
+          'box-sizing': 'border-box',
           'border-radius': palette.radiusSm,
           'object-fit': 'cover',
         })}"/>${cap}</section>`
@@ -162,6 +194,7 @@ function renderImageCard(node: ComponentNode, ctx: RenderContext): string {
     height: isLeft ? '100%' : 'auto',
     'min-height': isLeft ? '92px' : undefined,
     display: 'block',
+    'box-sizing': 'border-box',
     'object-fit': 'cover',
     'border-radius': isLeft ? `${palette.radius} 0 0 ${palette.radius}` : `${palette.radius} ${palette.radius} 0 0`,
     'flex-shrink': 0,

@@ -140,6 +140,90 @@ describe('relocateExternalImages', () => {
     expect(calls.some((c) => c.url.includes('example.com'))).toBe(true)
   })
 
+  it('行内样式里的 background-image 也搬运（:::hero 的背景图；漏了就是读者端整块白）', async () => {
+    const { client } = makeClient()
+    const html =
+      '<section style="background-color:#111;background-image:linear-gradient(to bottom, rgba(0,0,0,0.2), rgba(0,0,0,0.6)), url(&quot;https://example.com/bg.png&quot;);background-size:cover">文字</section>'
+    const result = await relocateExternalImages(html, client)
+    expect(result.uploaded.map((u) => u.original)).toEqual(['https://example.com/bg.png'])
+    expect(result.html).toContain('https://mmbiz.qpic.cn/mmbiz_png/uploaded.png')
+    expect(result.html).not.toContain('example.com/bg.png')
+    // 同一条声明里的其它值（渐变、底色）一个不能少
+    expect(result.html).toContain('linear-gradient')
+    expect(result.html).toContain('background-size:cover')
+    expect(result.html).toContain('background-color:#111')
+    // 写回时**不加引号**：带引号的 url 会让微信把整条 style 属性清空（实测，§35.16）
+    expect(result.html).toMatch(/url\(https:\/\/mmbiz\.qpic\.cn\//)
+    expect(result.html).not.toContain('url(&#x22;')
+    expect(result.html).not.toContain('url(&quot;')
+  })
+
+  it('上传后拿不到图床 URL（只有 media_id）→ 报失败，不静默写一个用不了的背景图', async () => {
+    const customFetch = async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
+      const url = String(input)
+      if (url.includes('/cgi-bin/token')) return Response.json({ access_token: 't', expires_in: 7200 })
+      if (url.includes('/cgi-bin/material/add_material')) return Response.json({ media_id: 'only_media_id' })
+      if (url.includes('example.com')) return new Response(new Uint8Array([1, 2, 3]), { status: 200 })
+      return Response.json({})
+    }
+    const client = new WeChatClient({
+      appId: 'a',
+      appSecret: 's',
+      baseUrl: 'https://api.weixin.qq.com',
+      fetchImpl: customFetch as unknown as typeof fetch,
+    })
+    const result = await relocateExternalImages(
+      '<section style="background-image:url(https://example.com/bg.png)">x</section>',
+      client,
+    )
+    // 发布前硬断言：背景图不是微信图床地址 → 草稿 API 会把整条 style 清空，必须点名报出来
+    expect(result.failed).toHaveLength(1)
+    expect(result.failed[0]?.src).toBe('only_media_id')
+    expect(result.failed[0]?.reason).toContain('整条 style 属性清空')
+  })
+
+  it('背景图已经是微信图床时不重复搬运', async () => {
+    const { client, calls } = makeClient()
+    const html = '<section style="background-image:url(https://mmbiz.qpic.cn/ok.png)">x</section>'
+    const result = await relocateExternalImages(html, client)
+    expect(result.uploaded).toHaveLength(0)
+    expect(result.skipped).toContain('https://mmbiz.qpic.cn/ok.png')
+    expect(result.html).toContain('url(https://mmbiz.qpic.cn/ok.png)')
+    expect(calls.filter((c) => c.url.includes('mmbiz.qpic.cn'))).toHaveLength(0)
+  })
+
+  it('背景图搬运失败：记失败并保留原外链（不静默删掉一层背景）', async () => {
+    const customFetch = async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
+      const url = String(input)
+      if (url.includes('broken.example')) return new Response('bad', { status: 404 })
+      if (url.includes('/cgi-bin/token')) return Response.json({ access_token: 't', expires_in: 7200 })
+      return Response.json({})
+    }
+    const client = new WeChatClient({
+      appId: 'a',
+      appSecret: 's',
+      baseUrl: 'https://api.weixin.qq.com',
+      fetchImpl: customFetch as unknown as typeof fetch,
+    })
+    const html = '<section style="background-image:url(https://broken.example/a.png)">x</section>'
+    const result = await relocateExternalImages(html, client)
+    expect(result.failed).toHaveLength(1)
+    expect(result.failed[0]?.src).toBe('https://broken.example/a.png')
+    expect(result.html).toContain('https://broken.example/a.png')
+  })
+
+  it('data URI 与纯渐变背景不动（不能被当成外链去下载）', async () => {
+    const { client } = makeClient()
+    const html =
+      '<section style="background-image:linear-gradient(#fff,#eee)">a</section>' +
+      '<section style="background-image:url(data:image/png;base64,iVBORw0KGgo=)">b</section>'
+    const result = await relocateExternalImages(html, client)
+    expect(result.uploaded).toHaveLength(0)
+    expect(result.html).toContain('linear-gradient(#fff,#eee)')
+    // data URI 里的分号不能被当声明分隔符切碎
+    expect(result.html).toContain('data:image/png;base64,iVBORw0KGgo=')
+  })
+
   it('下载失败时记录失败而不抛出', async () => {
     const customFetch = async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
       const url = String(input)

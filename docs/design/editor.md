@@ -160,7 +160,7 @@ agent 造了自定义组件、主题改了几个 token，人都得先插进正�
 **一次请求渲染全部**：新增 `POST /editor/api/component-previews { theme }`，
 服务端用当前主题把每个组件的示例 Markdown 渲染一遍，一次性返回
 `{ name, origin, summary, slots, sample, html, diagnostics }[]`。
-客户端不再逐个请求（26 个组件逐个渲染会很慢）。
+客户端不再逐个请求（三十多个组件逐个渲染会很慢）。
 
 示例 Markdown 的来源：
 - 内置组件用 `COMPONENT_CATALOG[].example`（组件目录里的权威示例，已有测试保证每个示例
@@ -175,7 +175,7 @@ agent 造了自定义组件、主题改了几个 token，人都得先插进正�
 
 ### 验证
 
-`test-editor-component-library.mjs`（Playwright）：入口可见、共 26 个组件、分组正确、
+`test-editor-component-library.mjs`（Playwright）：入口可见、内置组件全在且分组正确、
 默认渲染非空且带内联样式、切到 gallery 有 flex 布局、搜索命中 2 条、插入后正文含该组件、0 控制台报错。
 
 ### 18.1 踩过的坑：CSS 优先级被基础样式覆盖
