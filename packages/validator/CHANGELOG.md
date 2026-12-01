@@ -1,5 +1,11 @@
 # @stylewx/validator
 
+## 0.8.2
+
+### Patch Changes
+
+- @stylewx/theme@0.8.2
+
 ## 0.8.1
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @stylewx/mcp-server
 
+## 0.8.2
+
+### Patch Changes
+
+- Updated dependencies [1ac64c4]
+  - @stylewx/components@0.8.2
+  - @stylewx/core@0.8.2
+  - @stylewx/preview@0.8.2
+  - @stylewx/service@0.8.2
+  - @stylewx/publisher@0.8.2
+  - @stylewx/theme@0.8.2
+  - @stylewx/validator@0.8.2
+
 ## 0.8.1
 
 ### Patch Changes
