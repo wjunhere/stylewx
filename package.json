@@ -27,6 +27,7 @@
     "stylewx:editor:http": "node apps/mcp-server/scripts/editor.mjs . 3777",
     "prepublishOnly": "pnpm build",
     "check:artifact": "node scripts/ci/verify-artifact.mjs",
+    "check:skill-params": "node scripts/ci/check-skill-params.mjs",
     "check:brands": "node scripts/brand/check-brands.mjs",
     "check:brands:fix": "node scripts/brand/check-brands.mjs --fix"
   },

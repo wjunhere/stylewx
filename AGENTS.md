@@ -75,6 +75,7 @@ pnpm brand:check      # 品牌回归：令牌漂移 / 按钮层级 / 21 项对�
 pnpm check:release    # 9 个包版本一致 + 元数据齐全
 pnpm check:pack       # 真打 tarball 拆开看：关键文件在不在、有没有漏 .env
 pnpm check:artifact   # 装产物真跑：握手版本、工具清单、编辑器自包含
+pnpm check:skill-params # 文档 ↔ catalog 参数漂移（参数名写错在渲染时是静默失效的，§22.10）
 ```
 
 这就是 `pnpm release` 的内容（再加上真正的 publish）。版本判定表、两条发布通道、OIDC Trusted
@@ -105,6 +106,7 @@ Publishing 登记、provenance 与回查办法 → 见 `.github/workflows/releas
 | 品牌档案 / 一致性 / 打包分发 | `brand-pack.md §30–§31`；闸门 `pnpm check:brands`、CLI `stylewx brand doctor` |
 | Mermaid 图 | `editor.md §24`；组件 `components/mermaid.ts`、出图 `packages/preview/src/mermaid.ts` |
 | 编辑器另存为 / 写入白名单 | `editor.md §25`；闸门 `writeRoots()`（save-article.ts），`STYLEWX_WRITE_ROOTS` |
+| 组件参数名 / 文档里的 `:::名字{参数}` 写错 | `pitfalls.md §22.10`；闸门 `pnpm check:skill-params`（体检任意文章：`--scan <文件或目录>`）；自测 `node --test scripts/ci/check-skill-params.test.mjs` |
 | 踩过的坑（全量） | `pitfalls.md §22` |
 | 私人产物 / 工作区 / 推前脱敏 | `repo-hygiene.md §34`；闸门 `scripts/ci/check-private-paths.mjs` |
 | 手动验证脚本（不进 CI） | `manual-scripts.md §23` |
@@ -117,6 +119,11 @@ Publishing 登记、provenance 与回查办法 → 见 `.github/workflows/releas
 # 开发
 pnpm build && pnpm type-check && pnpm test
 pnpm stylewx:editor                     # 本地编辑器 http://localhost:3777/editor
+
+# 文档 ↔ catalog 参数漂移（改 SKILL.md / references / catalog.ts 后跑；需先 build）
+pnpm check:skill-params                 # 不一致 → exit 1，指出 文件:行 与该组件的合法参数
+node scripts/ci/check-skill-params.mjs --scan <文件或目录>   # 体检任意文章（examples/、文章工作区）
+node --test scripts/ci/check-skill-params.test.mjs          # 闸门自测（假文档，不碰真仓库）
 
 # 品牌体系
 pnpm brand:check                        # 回归：令牌 / 柔影签名 / 按钮层级 / 21 项对比度
