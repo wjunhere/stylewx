@@ -1,5 +1,28 @@
 # @stylewx/components
 
+## 0.8.3
+
+### Patch Changes
+
+- 92374b4: 色块里的行内 `code` 药丸现在跟随色块的配色（真文章 REPORT §2.1 ⑥）
+  
+  深色主题的 `code` 是「深底 + 亮蓝字」的药丸，放进纸白色块里仍是深底药丸 ——
+  `recolorText()` 只改 `color`，而药丸是自带底色的盒子。现在 `:::screen` / `:::col` / `:::overlap`
+  给了**显式 `bg`** 时，药丸的底色 / 字色 / 描边由该块的 `bg`/`fg` 派生，并且**硬保证**
+  字与药丸底对比度 ≥ 4.5:1（WCAG AA 正文级）：暗处不够就往字色的反方向偏，仍不够才把字往黑/白推。
+  派生色全部算成实色 hex，不依赖 alpha（微信端 alpha 表现不稳）。
+  
+  - 新参数 `code-tone="inherit | keep"`，默认 `inherit`；`keep` 退回旧行为。
+  - **没给显式 `bg` 时一条声明都不加**：跨版本逐字节比对 36 主题 × 5 篇样例 = 180 份产物，
+    剥掉 `code` 样式后 180/180 与父提交完全相同（变化只发生在显式 `bg` 那一档）。
+  - `pre`（代码块）及其中的 `<code>` **不跟随**（整块深底 + 语法字色是一对，语义上是独立组件；
+    详情与实测色值见 `docs/design/poster-layout.md` §35.20）。
+  - 未上真机：Android / iOS 都未验，只验了本地 Chromium 的计算样式与版面几何。
+- fa5828a: 参数名写错不再静默失效：`:::名字{参数}` 里出现 catalog 没有的参数键时产出一条 **warning** 诊断（不进 error、不拦发布），信息里带组件名、参数名与该组件的合法参数列表。`style`（实例级覆盖）、自定义组件、旧语法别名三类合法写法不报。
+  
+  同批新增文档 ↔ catalog 参数漂移闸门 `pnpm check:skill-params`（`scripts/ci/check-skill-params.mjs`）：把 `SKILL.md` / `references/*.md` 里的 `:::名字{参数}` 与 `packages/components/src/catalog.ts` 逐字比对，不一致就 `exit 1` 并指出 `文件:行`。渲染产物字节不变。
+- @stylewx/theme@0.8.3
+
 ## 0.8.2
 
 ### Patch Changes

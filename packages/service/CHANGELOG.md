@@ -1,5 +1,18 @@
 # @stylewx/service
 
+## 0.8.3
+
+### Patch Changes
+
+- Updated dependencies [92374b4]
+- Updated dependencies [fa5828a]
+  - @stylewx/components@0.8.3
+  - @stylewx/core@0.8.3
+  - @stylewx/preview@0.8.3
+  - @stylewx/publisher@0.8.3
+  - @stylewx/theme@0.8.3
+  - @stylewx/validator@0.8.3
+
 ## 0.8.2
 
 ### Patch Changes
