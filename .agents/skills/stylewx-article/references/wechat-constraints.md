@@ -11,9 +11,10 @@
 | `<svg>` / `<animate>` / `<animateTransform>` | 完整保留，SMIL 动画真实播放 |
 | `begin="click"` | 点击可真实触发（点击展开就靠它） |
 | `flex` / `gap` | 布局可以用 |
-| `background-image` 渐变、`box-shadow`、`transform`、`transition` | 灰度属性，草稿 API 保留 |
+| `background-image` 渐变、`box-shadow`、`transform`、`transition` | 灰度属性，草稿 API 保留（`background-image` 带 `url()` 时另有两条前提，见「图片」） |
 | `data-*` 属性 | 完整保留（含 SVG 元素上），所以组件标记能往返 |
 | `aria-label` / `role` | 保留 |
+| `writing-mode` / `overflow-y:auto` / `aspect-ratio` / `object-fit` | 保留。竖排（`:::vtext`）、框内折叠（`:::fold`）、图片比例（`:::image{aspect="9/16"}`）都靠它们；**只有 Android 已验，iOS 未验**（见 `references/poster-layout.md`） |
 
 ## 会被剥离
 
@@ -22,7 +23,11 @@
 | `id` | 所有 `id` 消失 → `url(#…)`、`<use>`、SVG 渐变/裁剪/遮罩全部失效 |
 | `<svg>` 内的 `<a>` | 链接被移除 |
 | `<details>` | 只剩 `<summary>`，折叠功能失效 |
-| `position` / `filter` | 被过滤 → 不能用绝对定位叠层 |
+| `position` / `filter` | 被过滤 → 不能绝对定位叠层 |
+
+版面因此只能靠**负 margin + `transform` + flex 权重**摆。`z-index` 对普通块不生效（只对 flex 子项与定位元素生效），
+要让后一块压住前一屏的**图片**，得用 `transform: translateZ(0)` 把它提升为层叠上下文（`:::overlap` 就这么做）。
+逐属性实测见 `docs/design/poster-layout.md` §35.4。
 
 ## 会直接报错
 
@@ -39,9 +44,12 @@
 
 ## 图片
 
-- 外链图片（非 `mmbiz.qpic.cn`）在读者端会被拦截。
-- `publish_draft` 会自动下载并上传到微信素材库，把 `<img src>` 与 SVG `<image href>`
-  都替换成 `mmbiz.qpic.cn` 链接。**你不需要自己处理图片域名。**
+- 外链图片（非 `mmbiz.qpic.cn`）**会被微信整条删除**：同一内容只把图换成本地图再上传，读回后
+  `img` 从 0 张变 4 张。所以正文图片必须走「上传到素材库 → `mmbiz.qpic.cn`」这条路。
+- `publish_draft` 默认 relocate，会搬 `<img src>`、SVG `<image href>` 以及 `background-image: url(…)`（`:::hero` 的底图）。
+  **关掉 relocate 就要自己先把图搬好**：外链 `<img>` 被删除，背景图搬不上则微信把**整条 `style` 属性清空**（白板一块）。
+- 写在 `style` 里的 `url()` **不能带引号、不能是外链**：带引号（含 `&#x22;` 这种数字实体）或外链地址，
+  微信会把整条 `style` 清掉 —— 连 `background-size`、字色、内边距一起没。详见 `docs/design/poster-layout.md` §35.16 ④。
 - 缺封面时 `publish_draft` 会自动生成一张主题色渐变封面。
 
 ## 校验器会拦的三类问题
