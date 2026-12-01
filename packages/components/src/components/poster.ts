@@ -18,7 +18,7 @@
  */
 import { boolProp, css, escapeAttr, escapeHtml, lengthOf, numProp, prop, ratioOf } from '../style.js'
 import type { StyleMap } from '../style.js'
-import { alpha, contrastText, darken } from '../color.js'
+import { alpha, contrastText, darken, luminance, mix, parseColor, toCss } from '../color.js'
 import { resolveTone } from '../palette.js'
 import { parseImages } from './media.js'
 import { unified } from 'unified'
@@ -235,6 +235,194 @@ function pullAmount(raw: string | undefined, palette: ComponentPalette): number 
 /** 这些元素不吃 `screen` 的统一字色：代码块/图片/分隔线有自己的配色方案。 */
 const RECOLOR_SKIP = new Set(['pre', 'code', 'img', 'svg', 'video', 'iframe', 'hr'])
 
+// ---------------------------------------------------------------- 色块里的 code 药丸
+
+/**
+ * 色块里行内 `code`（药丸）的派生配色。**全部是实色 hex，不带 alpha** ——
+ * 微信端 alpha 的表现不稳（半透明底在深色页面里会被混成脏色，AGENTS.md 铁律⑩同一类问题），
+ * 所以这里自己算预混结果，不把混色交给读者端的渲染器。
+ */
+export interface CodeTone {
+  /** 药丸底色：色块底色往色块字色方向混一档。 */
+  bg: string
+  /** 药丸字色：与 `bg` 的对比度保证 ≥ `CODE_TONE_MIN_CONTRAST`。 */
+  fg: string
+  /** 药丸边框：与 `bg` 同源（同一对色再往字色方向多混一点）。 */
+  border: string
+  /** `fg` 与 `bg` 的**实测**对比度（`adjusted` 为 false 时就是作者字色那一档）。 */
+  contrast: number
+  /** 为了达标，字色是否被推离了色块字色（推的方向见 `pushForContrast`）。 */
+  adjusted: boolean
+  /** 药丸底色是否往字色的**反方向**偏（底与字色贴得近时才需要，见 `reflectOver`）。 */
+  flipped: boolean
+}
+
+/** 药丸字色 / 药丸底色的最低对比度：WCAG AA 正文级。 */
+export const CODE_TONE_MIN_CONTRAST = 4.5
+
+/** 药丸底色：色块底色往字色方向混的比例（0.12 ≈ GitHub 行内代码那一档的可见度）。 */
+const CODE_TONE_TINT = 0.12
+
+/**
+ * 药丸边框：药丸底色再往字色方向混的比例。
+ *
+ * 有意比底色那一档（0.12）重、比「明显描边」轻：主题自己的 `code` 描边只是一条发丝线
+ * （dark-code 是 `#3a3a40` on `#2d2d33`，对比度 1.3:1），0.22 算出来大约是 1.55:1 —— 看得到、不抢字。
+ */
+const CODE_TONE_BORDER_TINT = 0.22
+
+/** WCAG 相对对比度（1~21）。 */
+function contrastRatio(a: string, b: string): number {
+  const la = luminance(a)
+  const lb = luminance(b)
+  const hi = Math.max(la, lb)
+  const lo = Math.min(la, lb)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+/** 带 alpha 的颜色先压到实底上：读者看到的是压完之后的那个色，不是原始 rgba。 */
+function flattenOver(color: string, ground: string): string | undefined {
+  const c = parseColor(color)
+  if (!c) return undefined
+  if (c.a >= 0.999) return toCss(c)
+  return mix(ground, toCss({ ...c, a: 1 }), c.a)
+}
+
+/**
+ * 把字色往「对比度更大的那一端」（黑或白）推进，直到达标。
+ *
+ * 一定收敛：任何颜色与黑或白的对比度都 ≥ 4.58（亮度 0.179 是那个最差点），
+ * 所以最后一档必然是黑或白本身，不会留下「浅底浅字」这种更糟的结果。
+ * 为什么是「推」而不是直接换成黑/白：作者给的字色是设计意图，只在不够看的时候动它，
+ * 动得越少越好（5% 一档，够用就停）。
+ */
+function pushForContrast(color: string, bg: string): { color: string; ratio: number } {
+  const ratio = contrastRatio(color, bg)
+  if (ratio >= CODE_TONE_MIN_CONTRAST) return { color, ratio }
+  const target = contrastRatio('#000000', bg) >= contrastRatio('#ffffff', bg) ? '#000000' : '#ffffff'
+  for (let step = 1; step <= 20; step += 1) {
+    const next = mix(color, target, step / 20)
+    const nextRatio = contrastRatio(next, bg)
+    if (nextRatio >= CODE_TONE_MIN_CONTRAST) return { color: next, ratio: nextRatio }
+  }
+  return { color: target, ratio: contrastRatio(target, bg) }
+}
+
+/**
+ * 把字色沿底色**反射到另一侧**（`底色 −（字色 − 底色）`，逐通道、越界就夹）。
+ *
+ * 用途只有一个：当「药丸底色往字色偏」这一步把对比度吃掉时，改用反方向偏 ——
+ * 偏的幅度一样（看着还是色块底色的一档），但离字色更远，于是对比度反而变大。
+ * 例：蓝底 `#4d7fe8` + 近黑字 `#08111f`（作者自己这一屏就只有 4.14:1），
+ * 往字色偏到 `#4572d0` 只剩 3.6:1；反方向偏到 `#558ceb` 变成 5.71:1，且字色一个字都没动。
+ */
+function reflectOver(color: string, ground: string): string {
+  const c = parseColor(color)
+  const g = parseColor(ground)
+  if (!c || !g) return ground
+  return toCss({ r: 2 * g.r - c.r, g: 2 * g.g - c.g, b: 2 * g.b - c.b, a: 1 })
+}
+
+/**
+ * 由色块的 `bg` / `fg` 派生行内 `code` 药丸的整套配色。
+ *
+ * 为什么需要：主题把 `code` 内联成「深底 + 亮蓝字 + 描边」的独立药丸（`code{background-color}`
+ * 被 juice 内联到元素上，继承永远输）。色块里的正文换了字色，药丸的底色却还是主题那一条 ——
+ * 纸白色块上于是留着一枚深色药丸（真文章 REPORT §2.1 ⑥，第 03 / 05 / 09 屏）。
+ *
+ * 算法（都只用实色，不靠 alpha）：
+ * ① 药丸底 = 色块底往字色方向混 12%（深屏变浅一档、浅屏变深一档）；
+ * ② 这一步把对比度吃掉时（底与字色本身贴得近），改成往字色的**反方向**混同样幅度；
+ * ③ 药丸字 = 色块字色，只有 ② 也救不回来时才往黑/白推（`pushForContrast`）；
+ * ④ 药丸边框 = 药丸底再往字色混 22%（与底色同源，比底色再明显一点）。
+ *
+ * 半透明 / 解析不了的底色返回 `undefined`（**不猜**，退回主题配色并由调用方报诊断）。
+ */
+export function deriveCodeTone(bg: string, fg?: string): CodeTone | undefined {
+  const base = parseColor(bg)
+  // 底本身不透明才算得出「实色药丸」：半透明底背后是什么色我们不知道。
+  if (!base || base.a < 0.999) return undefined
+  const ground = toCss(base)
+  // 没给字色就按底色亮度取黑/白（与 screen 的 defaultFg 同一条规矩）；
+  // 给了但带 alpha，就先压到实底上 —— 读者看到的才是压完之后的那个色。
+  const ink = (fg ? flattenOver(fg, ground) : undefined) ?? contrastText(ground)
+
+  let pillBg = mix(ground, ink, CODE_TONE_TINT)
+  let flipped = false
+  if (contrastRatio(ink, pillBg) < CODE_TONE_MIN_CONTRAST) {
+    const away = mix(ground, reflectOver(ink, ground), CODE_TONE_TINT)
+    if (contrastRatio(ink, away) >= CODE_TONE_MIN_CONTRAST) {
+      pillBg = away
+      flipped = true
+    }
+  }
+
+  const border = mix(pillBg, ink, CODE_TONE_BORDER_TINT)
+  const pushed = pushForContrast(ink, pillBg)
+  return {
+    bg: pillBg,
+    fg: pushed.color,
+    border,
+    contrast: pushed.ratio,
+    adjusted: pushed.color !== ink,
+    flipped,
+  }
+}
+
+/**
+ * `code-tone` 参数：色块里行内代码（药丸）的配色档位。
+ *
+ * - `inherit`（默认）：色块给了**显式** `bg` 时，药丸配色由 `bg`/`fg` 派生（见 `deriveCodeTone`）；
+ *   没给显式 `bg` 时**一条声明都不加**，输出与 0.8.2 逐字节相同。
+ * - `keep`：退回旧行为 —— 药丸保持主题给的配色，不跟色块走。
+ */
+function codeToneMode(raw: string | undefined, ctx: RenderContext, component: string): 'inherit' | 'keep' {
+  const v = (raw ?? '').trim().toLowerCase()
+  if (v === '' || v === 'inherit' || v === 'on' || v === 'true') return 'inherit'
+  if (v === 'keep' || v === 'off' || v === 'false' || v === '0') return 'keep'
+  ctx.diagnostics.push({
+    level: 'warning',
+    component,
+    message: `code-tone「${raw}」无法识别（收 inherit / keep），已按 inherit 处理。`,
+  })
+  return 'inherit'
+}
+
+/**
+ * 色块 → 药丸配色的入口：只在「给了显式 bg」且没被 `code-tone=keep` 关掉时才派生。
+ *
+ * 为什么以「显式 bg」为唯一触发条件：那是作者明确指定过这一块的配色（`:::screen{bg="#f1efe8" fg="#14181f"}` 这类），
+ * 药丸跟随它是设计意图；而 `tone=` / `variant=` 的底色由主题决定，0.8.2 已经发布过的稿子
+ * 全是那一档，跟着改就等于让老文章视觉突变。
+ */
+function codeToneOf(
+  raw: string | undefined,
+  bg: string | undefined,
+  fg: string | undefined,
+  ctx: RenderContext,
+  component: string,
+): CodeTone | undefined {
+  if (!bg) return undefined
+  if (codeToneMode(raw, ctx, component) === 'keep') return undefined
+  const tone = deriveCodeTone(bg, fg)
+  if (!tone) {
+    ctx.diagnostics.push({
+      level: 'warning',
+      component,
+      message: `底色「${bg}」不是不透明实色（含 alpha 或无法解析），code 药丸算不出同源的实色配色，已保持主题配色；要它跟随就给一个不透明色值。`,
+    })
+    return undefined
+  }
+  if (tone.adjusted) {
+    ctx.diagnostics.push({
+      level: 'warning',
+      component,
+      message: `色块字色「${fg ?? '(未给，按底色取)'}」在派生的药丸底色 ${tone.bg} 上不到 ${CODE_TONE_MIN_CONTRAST}:1，已自动把药丸字色推到 ${tone.fg}（${tone.contrast.toFixed(2)}:1）。不想要这手修正就给色块换一个对比更强的 fg。`,
+    })
+  }
+  return tone
+}
+
 /** 把若干声明写进元素的行内样式（同名属性覆盖，其余保留）。 */
 function mergeDeclarations(node: HastNode, declarations: Record<string, string>): void {
   const props = (node.properties ??= {})
@@ -297,29 +485,41 @@ function padTextBlocks(html: string, padding: string): string {
 }
 
 /**
- * 把一段已渲染的正文统一改成 `color` 字色。
+ * 把一段已渲染的正文统一改成 `color` 字色；给了 `code` 就把行内代码药丸的配色也换成派生的那一套。
  *
  * 为什么必须改写而不是「让子元素继承」：主题的 `p {}` / `li {}` 规则被 juice 内联成
  * `<p style="color:#36322f">`，子元素自带声明，继承永远输。色块要能塞 Markdown 正文，
  * 只能在渲染后改它。嵌套组件的子树整棵跳过 —— `:::card` 之类的浅底盒子自带配色，
  * 涂成白字就变成「白底白字」。
+ *
+ * 为什么要单独处理 `code`：药丸是**自带底色**的盒子，只改 `color` 必定换来「底还是主题那条深底」——
+ * 纸白色块上留一枚深色药丸（真文章 REPORT §2.1 ⑥，第 03 / 05 / 09 屏）。
+ * 而 `pre`（代码块）是另一种东西：整块深底 + 语法字色是一对，**保持主题原样不动**，
+ * 连它里面的 `<code>` 也不碰（那里的 `background-color:transparent` 是主题的 `pre code` 重置，
+ * 再上一层药丸色会在代码块里画出一个多余的小框）。
  */
-function recolorText(html: string, color: string): string {
+function recolorText(html: string, color: string, code?: CodeTone): string {
   if (!html.trim()) return html
   const processor = unified().use(rehypeParse, { fragment: true }).use(rehypeStringify)
   const tree = processor.parse(html) as unknown as HastNode
 
-  const walk = (node: HastNode, depth: number): void => {
+  const walk = (node: HastNode, inPre: boolean): void => {
     if (node.type !== 'element') {
-      for (const child of node.children ?? []) walk(child, depth)
+      for (const child of node.children ?? []) walk(child, inPre)
       return
     }
     if (node.properties && 'dataSwx' in node.properties) return
-    if (!RECOLOR_SKIP.has((node.tagName ?? '').toLowerCase())) setColorDeclaration(node, color)
-    for (const child of node.children ?? []) walk(child, depth + 1)
+    const tag = (node.tagName ?? '').toLowerCase()
+    if (tag === 'code' && !inPre && code) {
+      // 底色 / 字色 / 描边一起换：只换一个就是「深底浅字」或「浅底浅字」。
+      mergeDeclarations(node, { color: code.fg, 'background-color': code.bg, 'border-color': code.border })
+    } else if (!RECOLOR_SKIP.has(tag)) {
+      setColorDeclaration(node, color)
+    }
+    for (const child of node.children ?? []) walk(child, inPre || tag === 'pre')
   }
 
-  for (const child of tree.children ?? []) walk(child, 0)
+  for (const child of tree.children ?? []) walk(child, false)
   return String(processor.stringify(tree as never))
 }
 
@@ -337,6 +537,8 @@ interface BodyOptions {
   content?: string
   /** 内容内边距：只加在正文的**文字块**上（图片与嵌套组件不吃，见 padTextBlocks）。 */
   textPad?: string
+  /** 色块里行内 code 药丸的派生配色（不给就不碰药丸，与 0.8.2 逐字节相同）。 */
+  code?: CodeTone
 }
 
 /**
@@ -353,7 +555,7 @@ function layoutBody(node: ComponentNode, ctx: RenderContext, options: BodyOption
   const flushed = options.flush ? flushImages(raw) : raw
   const padded = options.textPad ? padTextBlocks(flushed, options.textPad) : flushed
   const fg = options.fg ?? ''
-  const body = fg && options.recolor !== false ? recolorText(padded, fg) : padded
+  const body = fg && options.recolor !== false ? recolorText(padded, fg, options.code) : padded
   return `<section data-swx-body="1"${ctx.slot('body')} style="${css(options.style ?? {})}">${body}</section>`
 }
 
@@ -552,6 +754,8 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
     recolor,
     flush: boolProp(p, 'flush', true),
     textPad: textPad || undefined,
+    // 药丸跟随色块：只发生在作者写了显式 bg 的那一档（见 codeToneOf）。
+    code: recolor ? codeToneOf(prop(p, 'code-tone'), bg, color, ctx, 'screen') : undefined,
   })
 
   const outer = css({
@@ -633,6 +837,10 @@ function renderOverlap(node: ComponentNode, ctx: RenderContext): string {
       fg,
       recolor: boolProp(p, 'recolor', Boolean(fg)),
       flush: boolProp(p, 'flush', true),
+      // 不开 recolor 时正文不换色，药丸也不该单独跟（否则字色与正文不是一套）。
+      code: boolProp(p, 'recolor', Boolean(fg))
+        ? codeToneOf(prop(p, 'code-tone'), bg, fg, ctx, 'overlap')
+        : undefined,
     }) +
     `</section>`
   )
@@ -733,6 +941,10 @@ function renderCol(node: ComponentNode, ctx: RenderContext): string {
       fg,
       recolor: boolProp(p, 'recolor', Boolean(fg)),
       flush: boolProp(p, 'flush', true),
+      // 同上：不开 recolor 就不派生（否则会多报一条没用的对比度诊断）。
+      code: boolProp(p, 'recolor', Boolean(fg))
+        ? codeToneOf(prop(p, 'code-tone'), bg, fg, ctx, 'col')
+        : undefined,
     }) +
     `</section>`
   )

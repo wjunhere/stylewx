@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { renderDocument, renderNodes } from './render.js'
-import { MAX_SAFE_BLEED, READER_CHROME_PX } from './components/poster.js'
+import { CODE_TONE_MIN_CONTRAST, MAX_SAFE_BLEED, READER_CHROME_PX, deriveCodeTone } from './components/poster.js'
 import { buildPalette } from './palette.js'
+import { luminance } from './color.js'
 import { htmlToMarkdown } from './reverse.js'
 import type { ComponentNode, RenderContext } from './types.js'
 
@@ -300,6 +301,169 @@ describe('screen：全幅色块屏', () => {
 
   it('text-pad 不输出 position（靠 padding 搞定，不用定位）', () => {
     expect(render(':::screen{text-pad="0 26px" title="标题"}\n正文\n:::')).not.toMatch(/(?:^|[;\s])position:/)
+  })
+})
+
+// ---------------------------------------------------------------- 色块里的 code 药丸
+
+/** 主题内联到行内 code 上的那套声明（dark-code 那一档，深底亮蓝字 + 描边）。 */
+const THEME_CODE = '<code style="background-color: #2d2d33; color: #7cd1ff; border: 1px solid #3a3a40">x</code>'
+
+/** 取第一个 `<code>` 的开标签（按引号感知扫描，属性值里有 `>` 也不会提前截断，AGENTS 铁律⑨）。 */
+function codeTag(html: string): string {
+  const m = /<code((?:"[^"]*"|[^>"])*)>/.exec(html)
+  return m ? m[0] : ''
+}
+
+/** 对比度（与 color.ts 的 luminance 同一套算法）。 */
+function ratio(a: string, b: string): number {
+  const la = luminance(a)
+  const lb = luminance(b)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+/** 从 `<code style="…">` 里取一条声明的值。 */
+function decl(tag: string, name: string): string {
+  const m = new RegExp(`${name}:\\s*([^;"]+)`).exec(tag)
+  return m?.[1]?.trim() ?? ''
+}
+
+describe('色块里的 code 药丸：跟随色块（REPORT §2.1 ⑥）', () => {
+  it('显式 bg/fg：底色 / 字色 / 描边一起换，不再留主题的深底药丸', () => {
+    const html = render(`:::screen{bg="#f1efe8" fg="#14181f"}\n${THEME_CODE}\n:::`)
+    const tag = codeTag(html)
+    // 主题那条深底亮蓝字一条都不剩（只换字色 = 深底浅字，还是原来那个毛病）
+    expect(tag).not.toContain('#2d2d33')
+    expect(tag).not.toContain('#7cd1ff')
+    expect(decl(tag, 'color')).toBe('#14181f')
+    expect(decl(tag, 'background-color')).toBe('#d6d5d0')
+    expect(decl(tag, 'border-color')).toBe('#ababa9')
+  })
+
+  it('派生出来的都是实色 hex：不靠 alpha（微信端半透明表现不稳）', () => {
+    const html = render(`:::screen{bg="#0b0f16"}\n${THEME_CODE}\n:::`)
+    const tag = codeTag(html)
+    for (const name of ['color', 'background-color', 'border-color']) {
+      expect(decl(tag, name)).toMatch(/^#[0-9a-f]{6}$/)
+    }
+    expect(tag).not.toContain('rgba(')
+  })
+
+  it('对比度硬保证 ≥ 4.5:1（浅屏 / 深屏 / 中间调都达标）', () => {
+    const cases = [
+      ':::screen{bg="#f1efe8" fg="#14181f"}',
+      ':::screen{bg="#0b0f16" fg="#ffffff"}',
+      ':::screen{bg="#0b0f16"}',
+      ':::screen{bg="#4d7fe8" fg="#08111f"}',
+      ':::screen{bg="#ffffff" fg="#999999"}',
+    ]
+    for (const head of cases) {
+      const tag = codeTag(render(`${head}\n${THEME_CODE}\n:::`))
+      const r = ratio(decl(tag, 'color'), decl(tag, 'background-color'))
+      expect(r, `${head} → ${tag}`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('底与字色贴得近时：改让药丸底色往反方向偏，而不是把作者的字色涂成白/黑', () => {
+    // 蓝底 + 近黑字：这一屏作者自己的正文就只有 4.14:1，往字色偏会掉到 3.6:1
+    const tone = deriveCodeTone('#4d7fe8', '#08111f')
+    expect(tone).toBeDefined()
+    expect(tone?.flipped).toBe(true)
+    expect(tone?.adjusted).toBe(false) // 字色一个字没动
+    expect(tone?.fg).toBe('#08111f')
+    expect(tone?.contrast).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('作者字色本身就看不到时：才往黑/白推，并且一定达标（不留浅底浅字）', () => {
+    const tone = deriveCodeTone('#ffffff', '#eeeeee')
+    expect(tone).toBeDefined()
+    expect(tone?.adjusted).toBe(true)
+    expect(tone?.contrast).toBeGreaterThanOrEqual(4.5)
+    expect(tone?.fg).toMatch(/^#[0-9a-f]{6}$/)
+  })
+
+  it('不给显式 bg：一条声明都不加，与 0.8.2 逐字节相同', () => {
+    for (const head of [':::screen', ':::screen{tone="dark"}', ':::screen{variant="soft"}', ':::screen{variant="outline"}']) {
+      const html = render(`${head}\n${THEME_CODE}\n:::`)
+      // 药丸保持主题原样（既不改色，也不多出 border-color）
+      expect(codeTag(html)).toBe('<code style="background-color: #2d2d33; color: #7cd1ff; border: 1px solid #3a3a40">')
+    }
+  })
+
+  it('code-tone=keep：显式 bg 也退回旧行为（正文照旧换色，药丸不动）', () => {
+    const html = render(`:::screen{bg="#f1efe8" fg="#14181f" code-tone="keep"}\n${THEME_CODE}\n:::`)
+    expect(codeTag(html)).toBe('<code style="background-color: #2d2d33; color: #7cd1ff; border: 1px solid #3a3a40">')
+    // 正文换色这条老行为不受影响
+    expect(html).toContain('color:#14181f')
+  })
+
+  it('code-tone=inherit 是默认档：显式写出来与不写完全一致', () => {
+    const withProp = render(`:::screen{bg="#f1efe8" fg="#14181f" code-tone="inherit"}\n${THEME_CODE}\n:::`)
+    const without = render(`:::screen{bg="#f1efe8" fg="#14181f"}\n${THEME_CODE}\n:::`)
+    // 唯一差别只能是回导用的 props 回显（data-swx-props），排版一个字不变
+    const norm = (html: string) => html.replace(/&amp;code-tone=inherit/g, '')
+    expect(norm(withProp)).toBe(norm(without))
+  })
+
+  it('code-tone 写歪了：报诊断并按 inherit 处理', () => {
+    const ctx = makeCtx()
+    const html = renderDocument(`:::screen{bg="#f1efe8" fg="#14181f" code-tone="跟随"}\n${THEME_CODE}\n:::`, ctx)
+    expect(html).toContain('background-color:#d6d5d0')
+    expect(ctx.diagnostics.some((d) => d.component === 'screen' && d.message.includes('code-tone'))).toBe(true)
+  })
+
+  it('底色不是不透明实色（含 alpha）：不猜，保持主题配色并报诊断', () => {
+    const ctx = makeCtx()
+    const html = renderDocument(`:::screen{bg="rgba(20,24,31,0.6)" fg="#ffffff"}\n${THEME_CODE}\n:::`, ctx)
+    expect(codeTag(html)).toBe('<code style="background-color: #2d2d33; color: #7cd1ff; border: 1px solid #3a3a40">')
+    expect(ctx.diagnostics.some((d) => d.level === 'warning' && d.message.includes('不是不透明实色'))).toBe(true)
+  })
+
+  it('recolor=false：正文不换色，药丸也不单独跟随（不派生、不报对比度诊断）', () => {
+    const ctx = makeCtx()
+    const html = renderDocument(`:::screen{bg="#f1efe8" fg="#14181f" recolor="false"}\n${THEME_CODE}\n:::`, ctx)
+    expect(codeTag(html)).toBe('<code style="background-color: #2d2d33; color: #7cd1ff; border: 1px solid #3a3a40">')
+    expect(ctx.diagnostics.filter((d) => d.component === 'screen')).toHaveLength(0)
+  })
+
+  it('pre 代码块保持原样：整块与它里面的 <code> 都不碰（那里是主题的 `pre code` 重置）', () => {
+    const pre = '<pre style="background-color: #1e1e1e"><code style="background-color: transparent; color: inherit">const a = 1</code></pre>'
+    const html = render(`:::screen{bg="#f1efe8" fg="#14181f"}\n${pre}\n:::`)
+    expect(html).toContain('<pre style="background-color: #1e1e1e">')
+    expect(html).toContain('<code style="background-color: transparent; color: inherit">')
+    expect(html).not.toContain('background-color:#d6d5d0')
+  })
+
+  it('嵌套组件子树不动：卡片里的 code 不跟着外层色块走', () => {
+    const html = render(`::::screen{bg="#f1efe8" fg="#14181f"}\n:::card{title="卡片"}\n${THEME_CODE}\n:::\n::::`)
+    expect(codeTag(html.slice(html.indexOf('data-swx="card"')))).toBe(
+      '<code style="background-color: #2d2d33; color: #7cd1ff; border: 1px solid #3a3a40">',
+    )
+  })
+
+  it('col / overlap 也派生（同一套算法，不是 screen 专用）', () => {
+    const col = render(`::::split\n:::col{span="6" bg="#f1efe8" fg="#14181f"}\n${THEME_CODE}\n:::\n::::`)
+    expect(decl(codeTag(col), 'background-color')).toBe('#d6d5d0')
+    const overlap = render(`:::overlap{pull="0" bg="#0b0f16" fg="#ffffff"}\n${THEME_CODE}\n:::`)
+    expect(decl(codeTag(overlap), 'background-color')).toBe('#282c32')
+  })
+
+  it('派生不引入 position / filter（微信会整条删）', () => {
+    const tag = codeTag(render(`:::screen{bg="#f1efe8" fg="#14181f"}\n${THEME_CODE}\n:::`))
+    expect(tag).not.toMatch(/(?:^|[;\s])position:/)
+    expect(tag).not.toContain('filter')
+  })
+
+  it('deriveCodeTone 是纯函数：文档里报的那几个色值算得出来', () => {
+    expect(deriveCodeTone('#f1efe8', '#14181f')).toMatchObject({ bg: '#d6d5d0', fg: '#14181f', border: '#ababa9' })
+    expect(deriveCodeTone('#0b0f16')).toMatchObject({ bg: '#282c32', fg: '#ffffff' })
+    // 半透明 / 解析不了：不猜
+    expect(deriveCodeTone('rgba(20,24,31,0.6)')).toBeUndefined()
+    expect(deriveCodeTone('not-a-color')).toBeUndefined()
+  })
+
+  it('对比度门槛就是 WCAG 正文级 4.5（常量写死，不被随手调低）', () => {
+    expect(CODE_TONE_MIN_CONTRAST).toBe(4.5)
   })
 })
 

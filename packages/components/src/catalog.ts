@@ -265,9 +265,13 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'subtitle', type: 'text', description: '副标题' },
       { name: 'title-size', type: 'css 长度', description: '标题字号', default: '26px' },
       { name: 'recolor', type: 'boolean', description: '是否把正文（含 Markdown 标题/段落）统一改成色块字色；嵌套组件子树不动', default: 'true' },
+      { name: 'code-tone', type: 'inherit | keep', description: '行内 `code` 药丸的配色：inherit=给了显式 bg 时由 bg/fg 派生（底色/字色/描边一起换，对比度硬保证 ≥ 4.5:1）；keep=保持主题配色（0.8.2 及之前的行为）。没给显式 bg 时无论哪档都不动药丸', default: 'inherit' },
       { name: 'flush', type: 'boolean', description: '是否把内部裸图片铺平（清零主题加上的外边距/描边；:::image 组件不受影响）', default: 'true' },
     ],
-    notes: '主题的元素样式会被 juice 内联到元素上，色块里的正文因此不会继承色块字色 —— recolor 在渲染后统一改写（嵌套组件自带配色，整棵子树跳过）。',
+    notes:
+      '主题的元素样式会被 juice 内联到元素上，色块里的正文因此不会继承色块字色 —— recolor 在渲染后统一改写（嵌套组件自带配色，整棵子树跳过）。' +
+      '行内 `code` 是自带底色的药丸，只改字色会留下「浅底深药丸」—— 所以给了显式 `bg` 时它的底色/描边也由 `bg`/`fg` 派生（`code-tone`）；' +
+      '`pre` 代码块**不跟着走**（整块深底 + 语法字色是一对，语义上更像独立组件，见 docs/design/poster-layout.md §35.20）。',
   },
   {
     name: 'overlap',
@@ -284,6 +288,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'bg', type: '颜色', description: '底色（压在图上的卡片用它）' },
       { name: 'fg', type: '颜色', description: '字色（给了就把正文统一改成这个色；嵌套组件不动）' },
       { name: 'recolor', type: 'boolean', description: '是否按 fg 改写正文色', default: '有 fg 时 true' },
+      { name: 'code-tone', type: 'inherit | keep', description: '行内 `code` 药丸是否跟随本块配色（同 :::screen；只在本块给了显式 bg 时生效）', default: 'inherit' },
       { name: 'flush', type: 'boolean', description: '是否把内部裸图片铺平（清零主题加上的外边距/描边；:::image 组件不受影响）', default: 'true' },
       { name: 'pad', type: 'css 简写', description: '内边距' },
       { name: 'radius', type: 'css 长度', description: '圆角', default: '0' },
@@ -412,6 +417,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'bg', type: '颜色', description: '底色' },
       { name: 'fg', type: '颜色', description: '字色（给了就把正文统一改成这个色；嵌套组件不动）' },
       { name: 'recolor', type: 'boolean', description: '是否按 fg 改写正文色', default: '有 fg 时 true' },
+      { name: 'code-tone', type: 'inherit | keep', description: '行内 `code` 药丸是否跟随本列配色（同 :::screen；只在本列给了显式 bg 时生效）', default: 'inherit' },
       { name: 'flush', type: 'boolean', description: '是否把内部裸图片铺平（清零主题加上的外边距/描边；:::image 组件不受影响）', default: 'true' },
       { name: 'radius', type: 'css 长度', description: '圆角' },
       { name: 'align', type: 'left | center | right', description: '文字水平对齐' },
