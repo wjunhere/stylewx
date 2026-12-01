@@ -846,8 +846,10 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
     {
       title: '发布前评审',
       description:
-        '发布前的确定性品味检查：标题/正文层级比（h1≥2.0、h2≥1.5）、组件堆砌检测（类型>6 种警告、密度>4/千字警告）、' +
+        '发布前的确定性品味检查：版面层级比（h1 或 screen/hero 的 title-size ≥ 2.0、h2 ≥ 1.5）、' +
+        '内容组件堆砌检测（类型>6 种警告、密度>4/千字警告；**版式原语 bleed/screen/overlap/split/col/hscroll/vtext/fold/hero 不算**，它们是在搭版面）、' +
         '主题独特性（与预置主题完全一致提示缺品牌感）。返回结构化 issues + 定性评审框架。' +
+        '层级取「主题 h1/h2」与「版面大字」里最高的那个——海报版式的层级在 screen{title-size} 里，不在 Markdown 标题标签上。' +
         '发布前调用：结合 render_preview 的 390px 截图做眯眼测试与 AI 感自查，输出 Keep/Fix/Quick Wins，确认无 error 再 publish_draft。',
       inputSchema: {
         markdown: z.string().describe('文章 Markdown 全文（统计组件使用）。'),

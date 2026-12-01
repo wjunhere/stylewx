@@ -216,6 +216,21 @@ function resolveTypography(node: HastNode, inherited: Typography): Typography {
   return out
 }
 
+/**
+ * 段落里有没有「渲染后会出现的字」。
+ *
+ * 判据是**渲染后的文本内容**，不是「有没有子元素」：`<p><img></p>` 没有子文本，
+ * `<p><img><span></span></p>` 也一样没有 —— 后者按子元素判就会误判成「有内容」。
+ * 注释不算文本（`textOf` 已经跳过 `comment`）。
+ *
+ * 为什么要跳过无文本段落：版式原语 `flushImages()` 会给「只包一张图的 `<p>`」清零行高
+ * （去掉图片基线下方的缝，§35.5 ② 的既定做法）。行高对没有文字的盒子没有意义，
+ * 拿它去判「正文密排」是判据错位 —— 一篇合法的海报稿会因为这条被判 `pass=false`。
+ */
+function hasRenderedText(node: HastNode): boolean {
+  return textOf(node).trim().length > 0
+}
+
 /** 正文（`<p>`）排版检查：只判「明显坏」，每个 rule 最多报一次。 */
 function checkParagraphTypography(
   node: HastNode,
@@ -228,6 +243,10 @@ function checkParagraphTypography(
     state.typoReported.add(rule)
     state.issues.push({ rule, severity, message, suggestion: TYPOGRAPHY_HINT, location: tagLocation })
   }
+
+  // 无文本的段落（只有图片 / 只有 <br> / 只有注释 / 图片 + 空 span）没有「正文排版」可言。
+  // 字号、行高、字距这些判据都作用于字；这里一个字都没有，就不该出结论。
+  if (!hasRenderedText(node)) return
 
   const { lineHeightRatio, fontSizePx, letterSpacingEm } = typo
 
