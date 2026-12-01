@@ -1,5 +1,12 @@
 # @stylewx/preview
 
+## 0.8.3
+
+### Patch Changes
+
+- @stylewx/components@0.8.3
+  - @stylewx/theme@0.8.3
+
 ## 0.8.2
 
 ### Patch Changes

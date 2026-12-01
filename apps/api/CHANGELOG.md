@@ -1,5 +1,14 @@
 # @stylewx/api
 
+## 0.8.3
+
+### Patch Changes
+
+- Updated dependencies [3e96ed5]
+  - @stylewx/service@0.8.3
+  - @stylewx/publisher@0.8.3
+  - @stylewx/theme@0.8.3
+
 ## 0.8.2
 
 ### Patch Changes
