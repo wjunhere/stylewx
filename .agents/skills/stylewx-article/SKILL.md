@@ -1,6 +1,6 @@
 ---
 name: stylewx-article
-description: 用 stylewx MCP 把 Markdown 排成一篇可发布的微信公众号文章——先认品牌（无则访谈建档）、三方向初稿给用户选、再按节写富组件、逐段验证、评审后发草稿箱。当用户要求「排版/美化公众号文章」「用组件做图文」「生成或微调排版主题」「发布到公众号草稿箱」，或需要挑选富组件、检查微信兼容性时使用。
+description: 用 stylewx MCP 把 Markdown 排成一篇可发布的微信公众号文章——先认品牌（无则访谈建档）、三方向初稿给用户选、再按节写富组件、逐段验证、评审后发草稿箱。当用户要求「排版/美化公众号文章」「用组件做图文」「生成或微调排版主题」「发布到公众号草稿箱」，或需要挑选富组件、把正文排出海报式版面、检查微信兼容性时使用。
 ---
 
 # stylewx 公众号排版
@@ -140,7 +140,8 @@ review 之后**必须再做定性自查**（工具返回的 qualitativePrompt �
 - **AI 感自查**：是不是默认科技蓝？组件是不是堆砌？换一个号的名字还成立吗？（成立 = 模板感）
 - 输出 **Keep / Fix / Quick Wins** 三栏清单，Fix 全部落实后才发布。
 
-`validate_article` 必须 `pass=true` 且 error 为 0。外链图片不用手动处理，`publish_draft` 会自动搬运。
+`validate_article` 必须 `pass=true` 且 error 为 0。外链图片不用手动处理：发布时的 relocate 会搬到素材库
+（关掉 relocate 时外链 `<img>` 会被整条删除，`:::hero` 的背景图同理，见「微信硬约束速记」）。
 
 ### 6. 发布
 
@@ -276,6 +277,9 @@ doctor 查的是「本机有没有游离组件」，它查的是「**这个包�
 - 禁 `href="#…"`（errcode 45166）、禁 `id` 依赖、SVG 里禁 `url(#…)`。
 - 交互只能用内联 SVG + SMIL（微信正文禁 JS），`<details>` / `<input>` / `<script>` 都不行。
 - **暗色整页主题必须配合 canvas**：`canvasBg` token 只有在正文用 `::::canvas` 包裹时才生效（否则读者看到的是白底 + 暗色文字，完全不可读）。设计暗场主题时，SKILL 工作流要在排第一步就把 canvas 包裹写进模板。
+- **读者端会夹宽度**：`.rich_media_content *{max-width:100%!important}` 把任何超过 100% 的宽度夹回去。
+  出血块组件已自带 `max-width:200% !important`；你自己 `save_component` 做宽于正文的块时必须补 `!important` ——
+  否则症状是「左边贴死、右边一条白边」，而本地预览与草稿 API 都看不出来。
 
 ## 自定义组件样式
 
@@ -370,8 +374,53 @@ save_component{
 | 互动 | `reveal`（点击展开答案）、`progress`、`pulse` |
 | 收尾 | `end-card`（可放品牌签名位） |
 | 整篇背景 | `canvas`（外层用 **4 个冒号**包住全文） |
+| 版面（海报式） | `bleed`、`screen`、`overlap`、`split`+`col`、`hero`、`hscroll`、`vtext`、`fold` —— 见下节 |
+
+## 海报式版面：正文保持真文本，版面排出海报感
+
+上面那些组件是「文字流里的一块」；**版式原语**是「块怎么摆」：整幅图、整屏色块、块压块、图+文拼贴。
+不给参数时它们全部退化回普通流式，所以是加法 —— 不会改变既有文章的排版。
+
+| 原语 | 干什么 | 典型用途 |
+| --- | --- | --- |
+| `:::bleed` | 去掉左右内边距，内部图铺满；`edge` 出血到正文内框 / 屏幕边 | 整幅图屏、跨栏图 |
+| `:::screen` | 一屏一个底色，内部可嵌任意组件 | 色块信息屏、强标题页 |
+| `:::overlap` | 负 margin 往上收，压住上一块 | 白底卡片压住图片下沿，中间不留白缝 |
+| `:::split` | 把直接子块排成一行 | 左右图文 |
+| `:::col` | 拼贴里的一列（配 `:::split` 用）：`span` 定权重、`pull` 压进前一列 | 六四开、图压文 |
+| `:::hscroll` | 一排图左右滑（写 `scroll` 才开） | 图多、比例不一，一条可滑的带 |
+| `:::vtext` | 竖排文字（`writing-mode`） | 竖排标题、书脊字 |
+| `:::fold` | 固定高度 + 框内上滑 + 底边渐隐 | 长名单、长作者简介 |
+| `:::hero` | 背景图做底、文字按正常流压在上面（带压暗层） | 封面屏、图叠字 |
+
+### 什么内容配什么构图
+
+| 内容 | 怎么排 |
+| --- | --- |
+| 活动 / 演出 / 发布 | 全幅图封面 `:::hero{board}` → 色块信息屏 `:::screen{fill}` → 竖排标题 `:::vtext` |
+| 图片多、比例不一 | `:::hscroll{scroll}` 一条可滑的带，`aspect="8/5"` 统一比例；或逐张 `:::image{aspect="4/3"}` |
+| 长名单 / 长作者简介 | `:::fold{height="200px"}` 折叠，别让它们把正文拉成面条 |
+| 强标题页 | `:::screen{fill}` 整屏色块，`title-size="34px"` 压大字 |
+| 图叠字 | `:::hero` 的压暗层 `scrim="0.4"` + 文字板 `board`；**不要**用 `position`（微信会整条删） |
+| 左右图文 | `:::split` + `:::col{span="6"}`，要重叠就给 `pull="24"` |
+
+`:::cover` 仍是标准封面（标题 + 副题 + 作者三行齐全那种）；`:::hero` 是「全幅图 + 一行大字」的图版封面屏。
+两者不冲突，但一篇文章只用一个开场。
+
+### 三条硬约束
+
+1. **`position` / `filter` 会被微信整条删除**，版面只能靠负 margin + `transform` + flex 权重摆。
+   `overlap` / `fold` 里那条 `transform: translateZ(0)` 不是装饰，是替 `z-index` 建层叠上下文 —— 普通块流里 `z-index` 不生效。
+2. **图片必须进素材库**：`:::hero` 的 `image` 背景图走同一条 relocate 管线。关掉 relocate 时外链 `<img>` 会被**整条删除**，
+   背景图搬不上就是整块白板（带 URL 的 `style` 会被清空）。
+3. **不写参数 = 普通流式排版**，这是安全默认。先把一屏按普通组件排完，只给撑不住的那一屏上原语；
+   一上来把它们全堆上去，出来的是一张图层展，不是排版。
+
+可抄的三屏样板：`examples/poster-layout.md`。参数全表 / 真机结论 / 陷阱：`references/poster-layout.md`。
+取舍与实测过程：`docs/design/poster-layout.md` §35。
 
 ## 参考资料
 
 - `references/wechat-constraints.md` —— 微信端硬约束与实测结论
+- `references/poster-layout.md` —— 版式原语：参数全表、真机结论、陷阱与一屏一屏的写法
 - `references/theme-recipes.md` —— 常见风格的主题微调配方
