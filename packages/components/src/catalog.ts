@@ -70,7 +70,7 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
       { name: 'tone', type: 'dark | light', description: '仅当 caption-position="overlay" 时生效：贴底图注条用深底白字还是浅底', default: 'light' },
       { name: 'aspect', type: '比例', description: '图片比例（如 9/16、4/3、1）：海报的节奏由比例决定；**不给就按原图**，不输出比例声明；**Android 已验**能按比例裁切而不压扁（单机单次，iOS 未验，§35.17）' },
       { name: 'fit', type: 'cover | contain', description: '有了 aspect 后图怎么填：cover=填满并裁切，contain=完整显示、留底色；不给 aspect 时无效果', default: 'cover' },
-      { name: 'gap', type: 'css 长度', description: '图下的外边距；拼贴列里想贴死就写 gap="0"（以前写死成主题块间距，列底色永远漏一条）', default: '主题块间距' },
+      { name: 'gap', type: 'css 长度', description: '图下的外边距；拼贴列里想贴死就写 gap="0"（以前写死成主题块间距，列底色永远漏一条）。显式给了就连图自己的下边距一起归零（否则主题内联到 `img` 上的 16px 会从包层塌出去，参数等于没生效）', default: '主题块间距' },
     ],
     notes:
       '比例走 **`<img>` + `aspect-ratio` + `object-fit`**（不是背景图）：只有 img 才有 `alt` 与微信的点击看大图。' +
