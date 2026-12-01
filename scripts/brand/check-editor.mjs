@@ -151,7 +151,57 @@ for (const [name, re] of extras) {
   re.test(css) ? ok(name) : bad(`缺少${name}`)
 }
 
-/* ── 8. 编辑器页自包含 ───────────────────────────────────────────── */
+/* ── 8. 组件库弹窗：两个反直觉的布局不变量 ────────────────────────────
+ * 这两条不是「风格」而是「实测踩过的坑」，都用一行 CSS 就能改坏，而且改坏后
+ * 界面上看不出来是坏的（预览区被压成一条只像「这次组件没渲染」）：
+ *
+ *  1. 头部有上限、能拖：hero 这类长描述 + 7 个参数的组件，自然高度能到 595px
+ *     （弹窗 828px），不封顶时下面的预览区只剩 120px。所以 .comp-head 必须同时有三样：
+ *     max-height（封顶）、overflow≠visible（让内容可滚，同时也是 resize 的前提）、resize:vertical。
+ *  2. 说明必须在 <details> 里，诊断必须在外面：说明是作者可以跳过的长文（折叠掉），
+ *     诊断是「参数写错了」这类必须一眼看到的信号（折叠就等于丢掉）。
+ */
+console.log('\n组件库弹窗布局')
+const ruleOf = (sel) => css.match(new RegExp(`\\${sel}\\s*{([^}]*)}`))?.[1] ?? null
+const head = ruleOf('.comp-head')
+if (!head) bad('找不到 .comp-head 规则')
+else {
+  const maxH = head.match(/max-height\s*:\s*([^;]+)/)?.[1]?.trim()
+  const overflow = head.match(/overflow\s*:\s*([^;]+)/)?.[1]?.trim()
+  const resize = head.match(/resize\s*:\s*([^;]+)/)?.[1]?.trim()
+  maxH && maxH !== 'none'
+    ? ok(`.comp-head 有上限 ${maxH}（否则长描述把预览区挤没）`)
+    : bad('.comp-head 缺 max-height：长描述 / 多参数组件会一路撑高，把预览区挤成一条')
+  overflow && overflow !== 'visible'
+    ? ok(`.comp-head overflow:${overflow}（内容可滚 + resize 的前提）`)
+    : bad('.comp-head 的 overflow 是 visible/none：内容超出时会被裁掉，而且 resize 不生效')
+  resize === 'vertical'
+    ? ok('.comp-head 可手拖分界线（resize:vertical）')
+    : bad('.comp-head 缺 resize:vertical：主人调不了上下分界')
+}
+const wrap = ruleOf('.comp-preview-wrap')
+const wrapMin = wrap?.match(/min-height\s*:\s*([^;]+)/)?.[1]?.trim()
+if (!wrap) bad('找不到 .comp-preview-wrap 规则')
+else if (!wrapMin || /^0(px)?$/.test(wrapMin)) bad('.comp-preview-wrap 没有 min-height 兜底：一旦头部更高，预览会被压成一条')
+else ok(`.comp-preview-wrap 有 min-height:${wrapMin} 兜底`)
+
+const notesBox = html.match(/<details[^>]*class="comp-notes-box"[^>]*>([\s\S]*?)<\/details>/)
+if (!notesBox) {
+  bad('组件库的说明区不是 <details>：说明必须默认折叠（长说明默认摊开等于替主人做决定）')
+} else {
+  const inFold = notesBox[1]
+  const hasNotes = inFold.includes('id="compNotes"')
+  const diagInFold = inFold.includes('id="compDiags"')
+  const diagExists = html.includes('id="compDiags"')
+  if (hasNotes) ok('说明（#compNotes）在折叠区里')
+  else bad('折叠区里没有 #compNotes：说明没被折叠')
+  if (diagInFold) bad('诊断（#compDiags）被放进折叠区了：出了问题必须一眼可见，不能藏在折叠里')
+  else ok('诊断在折叠区外，常驻可见')
+  if (diagExists) ok('#compDiags 容器存在')
+  else bad('缺 #compDiags 容器：诊断会被塞回说明或无处显示')
+}
+
+/* ── 9. 编辑器页自包含 ──────────────────────────────────────────── */
 console.log('\n自包含')
 // 自包含指的是「资源加载」：script/style/img/iframe 不能指向网络，否则离线就裂。
 // 导航链接（<a href>）不算 —— 页脚的 GitHub 链接离线点不开只是没跳转，不影响编辑器本身。

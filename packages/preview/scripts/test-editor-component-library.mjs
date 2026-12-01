@@ -156,9 +156,19 @@ const layout = await page.evaluate(() => {
   const modal = document.querySelector('#compOverlay .modal')
   const body = document.querySelector('.comp-body')
   const wrap = document.querySelector('.comp-preview-wrap')
+  const head = document.querySelector('#compOverlay .comp-head')
+  const notesBox = document.querySelector('#compNotesBox')
   return {
     modal: r('#compOverlay .modal'),
     body: r('.comp-body'),
+    head: r('#compOverlay .comp-head'),
+    headMaxH: head ? getComputedStyle(head).maxHeight : null,
+    notesBoxOpen: notesBox ? notesBox.open : null,
+    notesBoxInHead: notesBox ? head.contains(notesBox) : null,
+    diagsInFold: (() => {
+      const de = document.querySelector('#compDiags')
+      return de && notesBox ? notesBox.contains(de) : null
+    })(),
     previewWrap: r('.comp-preview-wrap'),
     iframe: r('#compPreview'),
     bodyPadding: getComputedStyle(body).padding,
@@ -168,15 +178,23 @@ const layout = await page.evaluate(() => {
     viewportH: window.innerHeight,
   }
 })
-console.log('弹窗尺寸   :', layout.modal.w + 'x' + layout.modal.h, '| 预览区高:', layout.previewWrap.h)
+console.log('弹窗尺寸   :', layout.modal.w + 'x' + layout.modal.h, '| 预览区高:', layout.previewWrap.h, '| 头部高:', layout.head.h, '上限', layout.headMaxH)
 console.log('body 内边距:', layout.bodyPadding, '| overflow:', layout.bodyOverflow)
+// 预览区下限从 400 改到 300：头部封顶 50% 后 hero / cover 这类参数最多的组件预览区是 ~339px，
+// 400 是「头部不封顶」时代的数（那时靠组件自己矮才达标）。硬买回 400 只剩两个办法：
+// 头部压到 41%（参数表只剩 ~100px，一两行，没法改参数）或预览下限用百分比（小窗口下把
+// 示例 Markdown 顶出弹窗）。300 是这两条都不取的基线：预览看得见、参数表也还能滚。
 const layoutOk =
   layout.modal.w >= 1000 &&
-  layout.previewWrap.h >= 400 &&
+  layout.previewWrap.h >= 300 &&
+  layout.head.h < layout.previewWrap.h + 40 &&
   layout.bodyPadding === '0px' &&
   layout.clipped === 0 &&
-  layout.iframe.bottom <= layout.viewportH
-console.log('布局断言   :', layoutOk)
+  layout.iframe.bottom <= layout.viewportH &&
+  layout.notesBoxOpen === false &&
+  layout.notesBoxInHead === true &&
+  layout.diagsInFold === false
+console.log('布局断言   :', layoutOk, '| 说明默认折叠:', layout.notesBoxOpen === false, '| 诊断在折叠外:', layout.diagsInFold === false)
 
 console.log('控制台错误数:', errors.length)
 for (const e of errors.slice(0, 3)) console.log('  [err]', e.slice(0, 140))
