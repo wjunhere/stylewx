@@ -1,5 +1,13 @@
 # @stylewx/api
 
+## 0.8.2
+
+### Patch Changes
+
+- @stylewx/service@0.8.2
+  - @stylewx/publisher@0.8.2
+  - @stylewx/theme@0.8.2
+
 ## 0.8.1
 
 ### Patch Changes
