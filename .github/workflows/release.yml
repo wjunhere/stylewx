@@ -8,7 +8,7 @@ name: Release
 #   · 仓库里有 .changeset/*.md（开发时 `pnpm changeset` 产生）
 #       → version：自动改 9 个包版本 + 写 CHANGELOG + 开/更新 Release PR
 #   · 没有 changeset，但存在「版本已升、尚未发布」的包
-#       → publish：校验 → 发布 npm（OIDC）→ 打 v* tag → 建 GitHub Release
+#       → publish：校验 → 发布 npm（OIDC）→ 回查 npm → 打 v* tag → 建 GitHub Release
 #   · 其余情况（版本都已发布）→ none：什么都不做
 #
 # ── 通道 B：紧急 / 重试 / 演练，打 v* tag 或手动 dispatch 时触发 ─────────────
@@ -19,6 +19,20 @@ name: Release
 # 两条通道都幂等：pnpm 会自动跳过 npm 上已存在的版本，重复触发安全。
 # 认证走 npm Trusted Publishing（OIDC），仓库里不存 npm token；
 # 未登记 trusted publisher 时回退到 NPM_TOKEN secret。
+#
+# ── 发布后回查：为什么「回查失败」不等于「不打 tag」 ─────────────────────────
+# npm 对每个包各走各的异步处理，publish 返回 201 之后还要几十秒到几分钟才在 registry 的
+# 两条查询路径上可见（实测尾部 297s / 248s，见 docs/design/pitfalls.md §22.9）。
+# 所以这几步的**顺序与失败语义**是刻意分开的：
+#
+#   Publish（id=publish）→ 只要它自己退出 0，就说明 tarball 已被 registry 接受
+#   Verify（id=verify，continue-on-error）→ 只**记录**回查结论，不中止 job
+#   Tag → 条件只看 publish 是否成功；tag 丢了要人工补（0.8.1 / 0.8.2 各补了一次）
+#   GitHub Release → 条件看回查是否确认；对外公告不能建在没确认的版本上
+#   最后一步 → 回查失败就把 job 标红（continue-on-error 不许把真失败吃掉）
+#
+# 回查失败时人该做什么：脚本已经打印了「哪个包 + 实际等了多久」。照它给的动作做——
+#   `npm view <包名>@<版本> version` 手工核对；能打印版本号就重跑本 job（发布与打 tag 都幂等）。
 on:
   push:
     branches: [main]
@@ -127,6 +141,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Publish
+        id: publish
         # release = build → type-check → test → 版本/元数据校验 → 产物校验 → 逐包发布
         # 这里刻意用本仓已验证过的 pnpm -r publish（而非 changesets/action/publish 的打包发布），
         # 代价是 build 会在持有 id-token 的 job 里跑 —— 只有维护者能合入 main，可接受。
@@ -135,12 +150,19 @@ jobs:
         run: pnpm run release
 
       - name: Verify versions are live on npm
-        # pnpm 退出码 0 不代表包真上了 registry（0.7.2 漏过 @stylewx/validator）；这里会轮询等 npm 的异步处理
+        id: verify
+        # pnpm 退出码 0 不代表包真上了 registry（0.7.2 漏过 @stylewx/validator），所以要回查。
+        # 但回查**不**中止 job：npm 的传播延迟是常态，若因为没等到就不打 tag，等于把常态
+        # 变成人工补 tag 的动作（0.8.1 / 0.8.2 各补一次）。真缺失由最后一步把 job 标红。
+        continue-on-error: true
         run: node scripts/ci/verify-release.mjs --check-registry
 
-      - name: Tag and create GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Tag the release commit
+        # tag 是「这个版本已经发出去」的承诺，代价不对称：
+        #   · 漏建 tag → 必须人工补（先手工 npm view 核对，再重跑）—— 0.8.1 / 0.8.2 都这样
+        #   · 多建 tag → 发布幂等、tag 幂等，重跑不会重复打
+        # 所以条件只看 Publish 是否成功（tarball 已被 registry 接受），不看回查结论。
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         run: |
           set -euo pipefail
           VERSION=$(node -p "require('./packages/theme/package.json').version")
@@ -154,11 +176,32 @@ jobs:
             git push origin "v$VERSION"
           fi
 
+      - name: Create GitHub Release
+        # Release 是**对外公告**（用户照着它 npm i），所以必须回查确认过才发；
+        # 它可重复创建，所以回查后来自愈了、重跑本 job 就会补上。
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./packages/theme/package.json').version")
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo "GitHub Release v$VERSION 已存在，跳过创建"
           else
             gh release create "v$VERSION" --verify-tag --generate-notes --title "v$VERSION"
           fi
+
+      - name: Fail if any version is missing on npm
+        # continue-on-error 会把回查失败吞成「job 通过」，所以这里显式标红。
+        # 失败信息里给出人该做的下一步（脚本日志里已有包名与等待时长）。
+        if: ${{ !cancelled() && steps.verify.outcome == 'failure' }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./packages/theme/package.json').version")
+          echo "::error::v$VERSION 有包等了整个回查预算仍未在 npm 上出现（包名与等待时长见上一步日志）。"
+          echo "::error::先手工核对：npm view <包名>@$VERSION version"
+          echo "::error::能打印版本号 → 只是传播慢，重跑本 job（发布与打 tag 都幂等）；报 404 → 这次真没发上去，看 Publish 步骤日志。"
+          exit 1
 
   # ══════════════════ 通道 B：tag / 手动（紧急、重试、演练）══════════════════
 
@@ -224,6 +267,7 @@ jobs:
         run: pnpm check:artifact
 
       - name: Publish to npm
+        id: publish
         if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -234,12 +278,15 @@ jobs:
           pnpm -r publish --no-git-checks --access public
 
       - name: Verify versions are live on npm
-        # 发布命令返回 0 不代表 9 个包真的都上去了，直接回查 registry
+        id: verify
+        # 发布命令返回 0 不代表 9 个包真的都上去了，直接回查 registry。
+        # 和通道 A 一样：回查只记录结论，真缺失由最后一步标红，不拿它决定建不建 Release。
         if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false)
+        continue-on-error: true
         run: node scripts/ci/verify-release.mjs --check-registry
 
       - name: Create GitHub Release
-        if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false)
+        if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false) && steps.verify.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -249,3 +296,10 @@ jobs:
           else
             gh release create "${GITHUB_REF_NAME}" --verify-tag --generate-notes --title "${GITHUB_REF_NAME}"
           fi
+
+      - name: Fail if any version is missing on npm
+        if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false) && steps.verify.outcome == 'failure'
+        run: |
+          echo "::error::${GITHUB_REF_NAME} 有包等了整个回查预算仍未在 npm 上出现（见上一步日志）。"
+          echo "::error::先手工核对：npm view <包名>@<版本> version；能打印版本号就重跑本 job（幂等）。"
+          exit 1

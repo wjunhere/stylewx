@@ -80,6 +80,12 @@ pnpm check:artifact   # 装产物真跑：握手版本、工具清单、编辑�
 这就是 `pnpm release` 的内容（再加上真正的 publish）。版本判定表、两条发布通道、OIDC Trusted
 Publishing 登记、provenance 与回查办法 → 见 `.github/workflows/release.yml`（写在该文件头部注释里）。
 
+**发布后回查慢是常态，不是失败。** npm 对每个包独立异步处理上传，实测最慢的包在 publish
+返回后 **297s** 才可见（0.8.1 / 0.8.2 两次都因此把「还没轮到」判成了「没发出去」，见 `pitfalls.md §22.9`）。
+所以 `verify-release.mjs --check-registry` 的预算是 **10 分钟 + 1 分钟复核**；workflow 里回查只
+**记录**结论，tag 只看 Publish 是否成功（漏建 tag 要人工补），GitHub Release 才看回查结论，
+回查失败由最后一步 `exit 1` 标红。**别把 tag 步骤挪回回查之后。**
+
 ## 4. 想改什么，先读哪里
 
 | 想改什么 | 先读 |
@@ -102,6 +108,7 @@ Publishing 登记、provenance 与回查办法 → 见 `.github/workflows/releas
 | 踩过的坑（全量） | `pitfalls.md §22` |
 | 私人产物 / 工作区 / 推前脱敏 | `repo-hygiene.md §34`；闸门 `scripts/ci/check-private-paths.mjs` |
 | 手动验证脚本（不进 CI） | `manual-scripts.md §23` |
+| 发布后回查为何等 10 分钟 / 回查红了怎么办 | `pitfalls.md §22.9`（含 0.8.1、0.8.2 的实测时间线）；闸门自测 `node --test scripts/ci/verify-release.test.mjs` |
 | 发布流程细节 | `.github/workflows/release.yml`（两条通道与版本判定写在其头部注释） |
 
 ## 5. 常用命令
@@ -120,6 +127,9 @@ pnpm check:brands:fix                   # 只修自动段与派生副本，绝�
 # 头/尾图：生成器与图源都在工作区（brand/tools/gen-motion.mjs → brand/motion/），不进仓库（§34）
 python "$STYLEWX_WORKSPACE/brand/tools/build-brand.py" && node assets-src/check-collisions.mjs  # 装饰不得压文字，退出码非零
 node assets-src/shot-abc.mjs && node assets-src/zoom-abc.mjs              # 并排图 + 4x 放大（两个必须一起跑）
+
+# 发布后回查闸门的自测（真跑子进程 + 本地 registry 桩，不碰真 npm）
+node --test scripts/ci/verify-release.test.mjs
 
 # 发到草稿箱后**必须**读回体检（脚本报「已保存」≠ 稿子是对的）
 node apps/mcp-server/scripts/verify-drafts.mjs <appmsgid>…

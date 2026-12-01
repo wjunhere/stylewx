@@ -94,6 +94,12 @@ jobs:
         # 版本是否一致、包元数据（license/repository/files/access）是否齐全
         run: node scripts/ci/verify-release.mjs
 
+      - name: Registry verify self-test
+        # 发布后回查那个闸门自己也要有闸门：`node --test` 跑真实子进程 + 本地 registry 桩，
+        # 两头都验 —— 传播慢不许误判成失败，真的没发出去必须仍然 exit 1（不碰真 npm）。
+        # 默认预算 10min 的实测依据见 docs/design/pitfalls.md §22.9。
+        run: node --test scripts/ci/verify-release.test.mjs
+
       - name: Build
         run: pnpm build
 
