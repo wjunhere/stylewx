@@ -652,17 +652,23 @@ function renderCol(node: ComponentNode, ctx: RenderContext): string {
 }
 
 /**
- * 微信读者端 `max-width` 夹子的兜底值。
+ * 微信读者端 `max-width` 夹子的兜底值。**必须带 `!important`**。
  *
  * 读者端会给正文里的 section 压一条 `max-width:100%`（§35.10：横向画廊 v1 真机滑不动就是它）。
- * 负外边距的出血块一样会被夹：宽度被夹回 100% 再叠上负 margin，就会整体左移、右侧留白。
- * 200% 足够覆盖「页边距量级」的出血；更宽的出血（超过一倍容器宽）没实测过，不支持。
+ * 负外边距的出血块一样会被夹 —— 但症状不是「整体左移」，而是**单边**的：
+ * 左边贴死 0、右边漏一条白边（§35.18 记了为什么只有右边）。
  *
- * 不用 `!important`：若读者端那条是 `!important`，这里本就赢不了（只能用 `!important` 硬顶，
- * 那是 §35.10 里 track 的做法）；非 `!important` 时行内声明本来就优先，写它就够了。
+ * **`!important` 是真机证据逼出来的，不是保险丝**（这条注释此前写过反话，已推翻）：
+ * 读者端那条若是 `!important`，行内不带 `!important` 的声明**必输** —— 行内声明赢的只是
+ * 「同重要级别下的特异性」，赢不了 `!important`。同一份产物里 `hscroll` 轨道写的是
+ * `max-width:N% !important`（Android 真机横滑正常），出血块写的是 `max-width:200%`
+ * （真机右侧漏白）—— 这就是同稿 A/B：两条都在，带 `!important` 的那条活着。
+ * 所以这里照轨道的写法硬顶；内联阶段的 `preserveImportant:true`（core/render.ts）保证它不被抹掉。
+ *
+ * 200% 足够覆盖「页边距量级」的出血；更宽的出血（超过一倍容器宽）没实测过，不支持。
  */
 function bleedMaxWidth(inset: number): string | undefined {
-  return inset !== 0 ? '200%' : undefined
+  return inset !== 0 ? '200% !important' : undefined
 }
 
 // ---------------------------------------------------------------- hscroll
