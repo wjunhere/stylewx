@@ -280,3 +280,42 @@ execFileSync('tar', ['-xzf', basename(tarball), '-C', 'unpacked'], { cwd: work }
 若某次 npm 的尾部超过 11 分钟，回查仍会红 —— 那时失败信息会把包名与等待时长摆出来，
 按上面的动作核对即可。
 
+### 22.10 参数名写错完全静默（「静默失败」的第 4 个入口）
+
+**症状**：`:::image{textPad="0"}` / `:::card{titel="A"}` / `:::hero{boardd="true"}` 写了不存在的参数名，
+**不报诊断、不拦发布、只是没效果**。人眼看不出来，agent 也看不出来 —— 稿子照样发出去，
+作者以为调过了，读者看到的是没调过的样子。
+
+**原因**：`parse.ts` 的 `parseProps` 把参数名统一小写后塞进 `node.props`，渲染器只 `prop(p, 'text-pad')`
+读自己要的那几个键，**多出来的键谁也不看**。所以拼错（`titel`）、大小写（`textPad` → `textpad`）、
+把布尔旗标当参数写（`:::fold{height}` 字面解析成 `height="true"`）全都静默落地。
+另一层：`catalog.ts` 是参数名的唯一事实来源，而 `SKILL.md` / `references/*.md` 是**手抄副本**，
+两边没有任何东西比对。上次补版式原语时靠一个临时脚本才发现 8 处简写会翻车，那脚本没进门禁。
+
+**为什么算进「静默失败」家族**：和 hscroll v1 真机滑不动、出血块 `max-width` 被夹、
+`image{gap}` 断言错对象是同一类 —— **代码跑了、测试绿了、就是不生效**。共同点是失败信号
+不在程序的返回值里，只在「人看结果」这一环。
+
+**防线**（两层，都不改产物字节）：
+
+- **运行期诊断**（`components/src/render.ts` 的 `reportUnknownProps`）：参数键不在该组件的
+  `catalog.props` 里 → 一条 **warning**（进现有 `diagnostics` 通道，带组件名 + 参数名 + 合法参数列表）。
+  三条边界**必须不报**，否则人会把整条诊断忽略掉：`style`（实例级覆盖，任何组件都合法）；
+  自定义组件（props 来自组件定义，不归 catalog 管）；别名 / 旧写法（取规范名的参数表）。
+  **只诊断不猜**：不写「你是不是想写 xxx」，只把合法参数名原样列出来。**永不升级成 error**。
+- **文档漂移闸门**（`scripts/ci/check-skill-params.mjs` = `pnpm check:skill-params`）：把
+  `SKILL.md` / `references/*.md` 里所有 `:::名字{参数}` 与 `:::名字` 拿出来跟 catalog 逐字比，
+  不一致就 `exit 1` 并指出 `文件:行` 与该组件的合法参数。**带 `{…}` 的未知组件算错，裸提及只算警告**
+  —— 用户/品牌自定义组件（如 `:::ink-stat`）本来就长在本地组件库里，仓库不可能认识它们，
+  这一条不区分就会变成假警报。
+
+**闸门自测**：`scripts/ci/check-skill-params.test.mjs`（`node --test`，用假文档 + 假 catalog，
+不碰真仓库）两头都钉：漏报（拼错 / camelCase / 引号里的 `px` 不是参数名）与误报（`style`、别名、
+裸提及）。组件侧诊断的自测在 `packages/components/src/unknown-props.test.ts`。
+
+**同一个体检工具可以喂任意文章**：`node scripts/ci/check-skill-params.mjs --scan <文件或目录>`
+（会装上本地自定义组件库，品牌组件不会被当成未知组件）。已扫过的：`examples/` 2 篇（104 个参数）、
+文章工作区 26 篇（593 个参数）—— **0 处参数名写错、0 处裸旗标误用**；参数表与真实用法没漂。
+注意 `--scan` 是**体检清单，不是闸门**：散文型文档里的反例（本节的 `titel` / `textpad`）与
+占位符（`:::name{…}`）也会被列出来；闸门只守 `SKILL.md` 与 `references/`。
+

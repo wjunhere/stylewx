@@ -60,6 +60,15 @@ jobs:
         # 品牌色被误改时在这里就能拦住；CI 机器上没有品牌档案，doctor 会直接跳过。
         run: pnpm brand:check
 
+      - name: Skill params check
+        # 文档里的 :::名字{参数} 是 catalog.ts 的手抄副本，参数名写错在渲染时是**静默失效**的
+        # （不报错、不拦发布、只是没效果，§22.10）。先跑闸门自测（假文档 + 假 catalog，
+        # 验它真能抓错、不误报），再比对真文档 —— 和 release-check job 里 registry 回查
+        # 那条闸门的做法一致：闸门自己也要有闸门。读 dist，所以必须排在上面的 Build 之后。
+        run: |
+          node --test scripts/ci/check-skill-params.test.mjs
+          pnpm check:skill-params
+
       - name: Smoke test (stdio MCP server)
         # 以 stdio 起真实服务进程，验证构建产物真的能用（不只是单测里的 in-memory 传输）
         run: pnpm --filter @stylewx/mcp-server exec node scripts/smoke-stdio.mjs
