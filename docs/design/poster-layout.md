@@ -864,11 +864,24 @@ margin-top / -bottom: 贴边那一侧再抵消一次   ← align=start/end 时�
 |---|---|---|---|
 | 01 | `hero` 里嵌一层 `:::screen` 当字幕带 | `hero{board board-pad="20px 26px 14px"}` | 少一层容器；文字板 `0…390`、下沿贴块底 |
 | 06 | `screen{pad="52px 26px 44px"}` + `hscroll{edge="26"}` | `screen{pad="52px 0 44px" text-pad="0 26px"}` + `hscroll{aspect="8/5"}` | 手算的 `edge="26"` 没了；四项下沿极差 **0px** |
-| 09 | 列底色凑成截图纸色把它藏掉 | `:::image{gap="0"}` | 图下那条列底色 `16px → 0px` |
+| 09 | 列底色凑成截图纸色把它藏掉 | `:::image{gap="0"}` | 图下那条列底色 `16px → 0px`（**但第一版是假修，见 ④**） |
 | 10 | `screen{pad=0 edge=screen}` 套 `bleed{edge=false}` + `overlap` | 外层 `screen` 整层删掉：`bleed{edge="screen"}` + `overlap{edge="screen"}` | overlap `22…368` → **`0…390`** |
 
 截图：`out/poster-article/gaps/v6-01…13.png`（逐屏）+ `v6-full.png`；对照 `before-*`（原稿）/ `after-*`（原稿 + 新代码，
 证明退化）/ `hero-board.png`（① 的 A/B/C/D 四联）。
+
+#### 一条教训：单测全绿不等于参数生效
+
+`image{gap}` 第一版**单测全绿、逐字节退化比对也全绿**，但它没干活 —— 单测断言的是
+「包层 `margin-bottom` 是 0」，而真正决定「图下有没有那条列底色」的是**图自己**的下边距（主题内联进去的 16px）。
+两个量不是同一个东西，单测量错了对象。
+
+抓到它靠的是**按手机视角把几何量了一遍**（`tmp/poster-gaps/probe-gap-ab.mjs`：A/B 两组的高度与
+「图下沿到列底」逐项打出来），一看 A 与 B 完全相同就知道参数没生效。
+
+所以这五条参数的验收口径是：**每条都要有一条「量几何」的证据**，不是只有「声明在不在」与「字符串对不对」。
+已有的几何证据：① 文字板 `0…390` / `bg-position` 的 A/B 取景差；② overlap `0…390`；
+③ 四项下沿极差 `0px`；④ 图下沿到列底 `16px → 0px`；⑤ 画廊 `0` 与字 `26`。
 
 #### 已知但本轮没做（REPORT §2 的 ⑥–⑩）
 
