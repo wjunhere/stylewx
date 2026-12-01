@@ -2,7 +2,7 @@
  * 图片类组件：image / gallery / image-card / carousel。
  * 图片 URL 保持原样输出，发布时由 publisher 统一搬运到微信素材库。
  */
-import { escapeAttr, escapeHtml, css, prop, boolProp, numProp, ratioOf } from '../style.js'
+import { escapeAttr, escapeHtml, css, prop, boolProp, lengthOf, numProp, ratioOf } from '../style.js'
 import { scrim } from '../palette.js'
 import { svgAnimate, svgRoot } from '../svg.js'
 import { truncateEm } from '../text.js'
@@ -51,6 +51,17 @@ function renderImage(node: ComponentNode, ctx: RenderContext): string {
   const barTone = prop(p, 'tone', 'primary')
   const width = prop(p, 'width', 'full')
   const overlay = prop(p, 'caption-position', prop(p, 'position', 'bar')) === 'overlay'
+  /**
+   * 下外边距（`gap`）：以前写死成 `spacing.block`（16px），拼贴列里因此永远留一条列底色。
+   * 当时的绕法是把列底色设成和截图纸色一样（≈245,243,237）把它藏掉 —— 那是巧合，不是设计（REPORT §2 ④）。
+   * 退化：不给 → 仍然是主题块间距，与加参数之前逐字一致。
+   *
+   * 尺寸走 `lengthOf()`（`24` / `24px` 都收，`24` 补成 `24px`）—— 裸数字拼进 `margin` 是无效声明。
+   * 但 `0` 是**有效值**（它正是「贴死」那个写法），所以不能直接用 `lengthOf()`（它把 `0` 当「没给」）。
+   */
+  const gapRaw = prop(p, 'gap').trim()
+  const gap =
+    gapRaw === '' ? palette.blockGap : gapRaw === '0' ? '0' : (lengthOf(gapRaw) ?? palette.blockGap)
 
   /**
    * 比例（`aspect="9/16"`）：海报的节奏由图片比例决定。
@@ -78,6 +89,16 @@ function renderImage(node: ComponentNode, ctx: RenderContext): string {
   const fitRaw = prop(p, 'fit', 'cover').toLowerCase()
   const fit = fitRaw === 'contain' ? 'contain' : 'cover'
 
+  /**
+   * `gap` 是**显式给了**的么（空串 = 没给）。
+   *
+   * 显式给了就得连图自己的下外边距一起接管：主题的 `img { margin: 0 auto 16px }` 会被 juice 内联到
+   * `<img>` 上，而组件包层没有 padding / border，那 16px 会**从包层底部塌出去** ——
+   * 只改包层外边距等于没改，图下仍然留着那条列底色（本地实测：A 与 B 两种写法量到的高度完全相同）。
+   * 没给 gap 时一条声明都不加，旧产物逐字节不变。
+   */
+  const gapGiven = prop(p, 'gap') !== ''
+
   const imgStyle = css({
     width: '100%',
     display: 'block',
@@ -89,6 +110,8 @@ function renderImage(node: ComponentNode, ctx: RenderContext): string {
     'object-fit': fit || undefined,
     // 比例声明只在显式给了 aspect 时出现（与 :::screen{aspect} 同一条属性，Android 已验能生效）。
     'aspect-ratio': aspect || undefined,
+    // 只归零下边距，不动四边（主题给的左右 auto / 上边距保持原样）。
+    'margin-bottom': gapGiven ? '0' : undefined,
   })
 
   const img = `<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}"${ctx.slot('img')} style="${imgStyle}"/>`
@@ -114,7 +137,7 @@ function renderImage(node: ComponentNode, ctx: RenderContext): string {
     : ''
 
   const outerStyle = css({
-    margin: `0 0 ${palette.blockGap}`,
+    margin: `0 0 ${gap}`,
     width: width === 'full' ? undefined : width === 'inset' ? '86%' : width,
     'margin-left': width === 'inset' ? 'auto' : undefined,
     'margin-right': width === 'inset' ? 'auto' : undefined,

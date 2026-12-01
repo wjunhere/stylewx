@@ -45,21 +45,31 @@ function pxOf(raw: string | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined
 }
 
-/** 取 `24px 28px` 这类 box shorthand 的**左右**内边距（px）。有非 px 单位就返回 undefined。 */
-function horizontalPadding(shorthand: string | undefined): number | undefined {
+/**
+ * 取 `24px 28px` 这类 box shorthand 的四个方向值（px）。任何一段不是 px 就返回 undefined（**不猜**）。
+ *
+ * 为什么要有它：`:::screen{pad}` 与 `:::hero{pad}` 的横向值要被「文字板」用来抵消
+ * （贴满宽度的那条色带就是靠等值的负外边距做出来的），不能只取左右两个数。
+ */
+function boxOf(shorthand: string | undefined): { top: number; right: number; bottom: number; left: number } | undefined {
   if (!shorthand) return undefined
-  const parts = shorthand.trim().split(/\s+/)
   const nums: number[] = []
-  for (const part of parts) {
+  for (const part of shorthand.trim().split(/\s+/)) {
     const n = pxOf(part)
     if (n === undefined) return undefined
     nums.push(n)
   }
   if (nums.length === 0 || nums.length > 4) return undefined
-  if (nums.length === 1) return nums[0] as number
-  if (nums.length === 2) return nums[1] as number
-  if (nums.length === 3) return nums[1] as number
-  return nums[3] as number
+  const top = nums[0] as number
+  const right = nums[1] ?? top
+  const bottom = nums[2] ?? top
+  const left = nums[3] ?? right
+  return { top, right, bottom, left }
+}
+
+/** 取 `24px 28px` 这类 box shorthand 的**左右**内边距（px）。有非 px 单位就返回 undefined。 */
+function horizontalPadding(shorthand: string | undefined): number | undefined {
+  return boxOf(shorthand)?.left
 }
 
 /**
@@ -174,6 +184,19 @@ function encodeUrlForCss(raw: string): string {
 }
 
 /**
+ * 只允许出现在样式值里的字符集：字母、数字、`%`、`.`、`,`、`-`、空白。
+ *
+ * 用途只有一个：`background-position` 这类**必须原样写出**的 CSS 关键字（`50% 20%` / `top center`）。
+ * 挡的两件事都是实测过的：样式值里带引号会让微信**整条 style 被清空**（§35.16 ④），
+ * `;` 会把一条声明变成两条（渲染器裸拼字符串，不过 `escapeAttr`）。
+ */
+function cssKeyword(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const v = raw.trim().replace(/\s+/g, ' ')
+  return /^[a-zA-Z0-9%.,\s-]+$/.test(v) ? v : undefined
+}
+
+/**
  * `fill` 参数 → 「一屏高度」的声明串（空串 = 不输出）。
  *
  * - `fill` / `fill="screen"`：`min-height:100vh` + `min-height:100dvh`。
@@ -234,6 +257,45 @@ function setColorDeclaration(node: HastNode, color: string): void {
   mergeDeclarations(node, { color })
 }
 
+/** 正文里算「文字块」的标签：内容内边距只加在它们身上（图片 / 媒体 / 嵌套组件一律不动）。 */
+const TEXT_BLOCKS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'figure', 'dl'])
+
+/**
+ * 内容内边距（`:::screen{text-pad}`）：把内边距加在正文的**文字块**上，图片与嵌套组件不吃。
+ *
+ * 为什么不能直接给正文容器加 padding：出血屏里「让图铺满」与「让字不贴边」是互斥的 ——
+ * 一个 padding 同时管了「内容从哪里开始」与「容器留白多少」，于是只能手算 `hscroll{edge}` 去抵消
+ * （REPORT §2 ⑤）。拆开之后：容器内边距（`pad`）决定底色的边界，内容内边距（`text-pad`）只管字。
+ *
+ * 代价说清：这是**按标签**判断的，不是按语义 —— 直接放进正文的 `:::card` 之类（自带底色与内边距）
+ * 不吃这条 padding，会贴着屏边。要它有留白就把 `pad` 的横向给回去。
+ */
+function padTextBlocks(html: string, padding: string): string {
+  if (!html.trim()) return html
+  const processor = unified().use(rehypeParse, { fragment: true }).use(rehypeStringify)
+  const tree = processor.parse(html) as unknown as HastNode
+
+  const walk = (node: HastNode): void => {
+    if (node.type !== 'element') {
+      for (const child of node.children ?? []) walk(child)
+      return
+    }
+    // 嵌套组件自带版面（它们自己会出血 / 定宽），不归这条 padding 管。
+    if (node.properties && 'dataSwx' in node.properties) return
+    const tag = (node.tagName ?? '').toLowerCase()
+    const elements = (node.children ?? []).filter((child) => child.type === 'element')
+    const onlyImage = elements.length === 1 && (elements[0] as HastNode).tagName?.toLowerCase() === 'img'
+    if (TEXT_BLOCKS.has(tag) && !onlyImage) {
+      mergeDeclarations(node, { padding })
+      return
+    }
+    for (const child of node.children ?? []) walk(child)
+  }
+
+  for (const child of tree.children ?? []) walk(child)
+  return String(processor.stringify(tree as never))
+}
+
 /**
  * 把一段已渲染的正文统一改成 `color` 字色。
  *
@@ -273,6 +335,8 @@ interface BodyOptions {
   flush?: boolean
   /** 已渲染好的正文（调用方需要先看一眼内容时用，避免把子节点渲两遍）。 */
   content?: string
+  /** 内容内边距：只加在正文的**文字块**上（图片与嵌套组件不吃，见 padTextBlocks）。 */
+  textPad?: string
 }
 
 /**
@@ -287,8 +351,9 @@ function layoutBody(node: ComponentNode, ctx: RenderContext, options: BodyOption
   const raw = options.content ?? ctx.renderChildren(node)
   if (!raw.trim()) return ''
   const flushed = options.flush ? flushImages(raw) : raw
+  const padded = options.textPad ? padTextBlocks(flushed, options.textPad) : flushed
   const fg = options.fg ?? ''
-  const body = fg && options.recolor !== false ? recolorText(flushed, fg) : flushed
+  const body = fg && options.recolor !== false ? recolorText(padded, fg) : padded
   return `<section data-swx-body="1"${ctx.slot('body')} style="${css(options.style ?? {})}">${body}</section>`
 }
 
@@ -416,6 +481,14 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
   const subtitle = prop(p, 'subtitle')
   const titleSize = prop(p, 'title-size', '26px')
   const recolor = boolProp(p, 'recolor', true)
+  /**
+   * 内容内边距（`text-pad`）：**只**加在文字上，图片与嵌套组件不吃它。
+   *
+   * 为什么要拆：出血屏里 pad=0 才能让图 / 画廊铺满，但同一份 pad 也管着字的左右留白，
+   * 于是「图铺满」与「字不贴边」互斥，只能手算 `hscroll{edge}` 去抵消（REPORT §2 ⑤）。
+   * 现在：`pad` 管容器（底色边界），`text-pad` 只管字，**两者相加**。
+   */
+  const textPad = prop(p, 'text-pad')
 
   let backgroundColor: string
   let backgroundImage: string | undefined
@@ -442,6 +515,7 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
   }
   const color = fg || defaultFg
 
+  const textPadStyle: StyleMap = textPad ? { 'box-sizing': 'border-box', padding: textPad } : {}
   const eyebrowHtml = eyebrow
     ? `<section${ctx.slot('eyebrow')} style="${css({
         'font-size': '12px',
@@ -450,6 +524,7 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
         'line-height': '1.6',
         'margin-bottom': '12px',
         opacity: 0.74,
+        ...textPadStyle,
       })}">${escapeHtml(eyebrow)}</section>`
     : ''
   const titleHtml = title
@@ -458,6 +533,7 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
         'font-weight': '700',
         'line-height': '1.32',
         'letter-spacing': '0.5px',
+        ...textPadStyle,
       })}">${escapeHtml(title)}</section>`
     : ''
   const subtitleHtml = subtitle
@@ -466,6 +542,7 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
         'line-height': '1.8',
         'margin-top': '14px',
         opacity: 0.86,
+        ...textPadStyle,
       })}">${escapeHtml(subtitle)}</section>`
     : ''
 
@@ -474,6 +551,7 @@ function renderScreen(node: ComponentNode, ctx: RenderContext): string {
     fg: color,
     recolor,
     flush: boolProp(p, 'flush', true),
+    textPad: textPad || undefined,
   })
 
   const outer = css({
@@ -521,9 +599,18 @@ function renderOverlap(node: ComponentNode, ctx: RenderContext): string {
   const fg = prop(p, 'fg')
   const pad = prop(p, 'pad')
   const clip = boolProp(p, 'clip', radius !== '0')
+  // 横向出血：与 :::bleed 同一套算法（同一份 bleedInset + 同一条 `200% !important` 兜底）。
+  // 之前没这个参数，压在全幅图上的卡片只能到正文容器边（左右各缩一圈，看着像对齐失误），
+  // 只能在外面套一层 `screen{pad=0 edge=screen}` 让 overlap 吃到内宽 —— 代价是多一层容器（REPORT §2 ②）。
+  const inset = bleedInset(prop(p, 'edge'), palette, ctx, 'overlap')
 
   const outer = css({
     margin: `${pull !== 0 ? `-${pull}px` : '0'} 0 ${gap}`,
+    'margin-left': inset !== 0 ? `-${inset}px` : undefined,
+    'margin-right': inset !== 0 ? `-${inset}px` : undefined,
+    // 出血块的宽度是「容器宽 + 两边出血」：读者端那条 `max-width:100%` 会把它夹回去，
+    // 症状是单边漏白（§35.18）。五个出血原语共用同一个兜底值。
+    'max-width': bleedMaxWidth(inset),
     // 两个不同的东西，不要搞混（§35.13）：
     // ① `z-index` 只对「定位元素」与「flex / grid 子项」生效，普通块流里**完全不顶用**
     //   （本地实测：A(z=3, DOM 在前) 仍被 B(z=1, DOM 在后) 盖住）。
@@ -705,6 +792,22 @@ function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
   const radius = prop(p, 'radius', palette.radiusSm)
   const space = Math.max(0, pxOf(prop(p, 'space', '10')) ?? 10)
   const item = Math.min(100, Math.max(20, pxOf(prop(p, 'item', '78')) ?? 78))
+  /**
+   * 画廊里每张图统一比例（`aspect="8/5"`）：盒子宽度固定（column 百分比），高度由比例算。
+   *
+   * 为什么需要：项是**定宽**的，混比例图排一条带就底边不齐（1.60 与 1.72 差 5px 台阶，
+   * REPORT §2 ③），当时的“解法”是换图。裁切而不压扁同 `:::image{aspect}`（§35.16 ②）。
+   * 退化：不给 → 一条比例声明都不输出（保持 `height:auto`，行为与加参数前完全一致）。
+   */
+  const aspectRaw = prop(p, 'aspect')
+  const aspect = ratioOf(aspectRaw)
+  if (aspectRaw && !aspect) {
+    ctx.diagnostics.push({
+      level: 'warning',
+      component: 'hscroll',
+      message: `比例「${aspectRaw}」无法解析（收 9/16、16:9、1 这类），已忽略比例、按原图。`,
+    })
+  }
   // 只有一张图时不开启横向：滚不动的滚动容器除了多一条滚动条什么也不给。
   const scroll = boolProp(p, 'scroll', false) && images.length > 1
 
@@ -727,6 +830,9 @@ function renderHscroll(node: ComponentNode, ctx: RenderContext): string {
     // 主题可能给 `img{}` 加描边（例如 bauhaus 的 3px 黑框）：内容盒下 width:100%
     // 会把图撑出个 6px，挤进项间距里。
     'box-sizing': 'border-box',
+    // 给了 aspect 才能裁切：`object-fit` 丢掉只会退回原图比例（不是变形，§35.16 ②）。
+    'aspect-ratio': aspect || undefined,
+    'object-fit': aspect ? 'cover' : undefined,
     'border-radius': radius === '0' ? undefined : radius,
   })
   const img = (src: string, alt: string): string =>
@@ -989,11 +1095,19 @@ function foldFadeLayer(raw: string | undefined, color: string): string {
  *
  * 缺图时退化成**纯色块屏**（同 `:::screen` 的做法），不留一块空白。
  *
+ * **`board` —— 可定位的实底文字板（v6）。** 封图自带标题字时，再叠大字两层字必互相压；
+ * `aspect` 只能把盒子改宽/改高，取不到「只露图的上半幅」，`pad` 只能撑内边距、做不出一条满宽色带。
+ * 用的解法就是最普通的那个：**正文本身就是那块色带** —— 底色 + 内边距 + 左右（以及贴边那一侧）
+ * 用与 `pad` 等值的负外边距抵消掉容器内边距，于是色带贴满整个块宽。文字仍在普通流里，不是蒙层。
+ * 位置沿用 `align`（start=顶部 / center=中间 / end=底部）；`board` 也可以直接写这三个词覆盖 `align`。
+ * 板是**不透明**的，因此可读性不再依赖压暗层 —— 压暗方向仍跟 `align`（那是 REPORT §2 ⑩ 的已知缺口）。
+ *
  * 图片 URL 由 publisher 的 relocate 搬运：它既改 `<img src>`，也改 `background-image` 里的
  * `url(...)`（§35.16 ④）。漏掉这条，背景图在读者端**整块不显示**（外链被微信清洗），
  * 而草稿 API 回读一切正常 —— 属于「本地全绿、真机白板」那一类，所以做成了管线里的硬要求。
  *
  * 平台：**Android 已验**（单机单次，2026-11-30）：白字压在图上看得清、压暗层正常显示；iOS 未验（§35.17）。
+ * v6 的 `board` / `bg-position` 是**新参数，Android 与 iOS 都未验**（没上过真机，不要写成已验）。
  */
 function renderHero(node: ComponentNode, ctx: RenderContext): string {
   const p = node.props
@@ -1011,6 +1125,31 @@ function renderHero(node: ComponentNode, ctx: RenderContext): string {
   const pad = prop(p, 'pad', '28px 24px')
   const radius = prop(p, 'radius', '0')
   const inset = bleedInset(prop(p, 'edge'), palette, ctx, 'hero')
+
+  // 背景图的铺放位置：`aspect` 只能整体裁，取不到「只露图的上半幅」——那靠 background-position。
+  // 退化：不给 → 仍然是 `center`（与加参数之前逐字一致）。
+  const bgPositionRaw = prop(p, 'bg-position')
+  const bgPosition = cssKeyword(bgPositionRaw)
+  if (bgPositionRaw && !bgPosition) {
+    ctx.diagnostics.push({
+      level: 'warning',
+      component: 'hero',
+      message: `背景位置「${bgPositionRaw}」含非法字符（收 center / top / 50% 20% 这类），已忽略、按 center 铺放。`,
+    })
+  }
+
+  // 实底文字板：`board` 给 true 就开；直接写 top / center / bottom 还能顺便定位置（覆盖 align 的文字位置）。
+  const boardRaw = prop(p, 'board').trim().toLowerCase()
+  const boardOn = !['', 'false', 'none', 'off', '0'].includes(boardRaw)
+  const boardFix = ['top', 'center', 'middle', 'bottom', 'end', 'start'].includes(boardRaw) ? boardRaw : ''
+  const vAlign =
+    boardFix === 'top' || boardFix === 'start'
+      ? 'start'
+      : boardFix === 'center' || boardFix === 'middle'
+        ? 'center'
+        : boardFix === 'bottom' || boardFix === 'end'
+          ? 'end'
+          : align
 
   // 比例写歪了就明说，然后按「没给」处理（不猜一个占位比例）。
   if (aspectRaw && !aspect) {
@@ -1030,11 +1169,31 @@ function renderHero(node: ComponentNode, ctx: RenderContext): string {
   if (image && scrimAmount > 0) layers.push(scrimGradient(scrimAmount, align))
   if (image) layers.push(cssUrl(image))
 
+  // 文字板：底色默认取块的底色（不再是一个新常量），字色按板底色取黑/白。
+  // `board-pad` 默认就是 `pad` —— 于是「开板」只改变色带的**范围**，不改变文字的缩进。
+  const boardBg = prop(p, 'board-bg') || backgroundColor
+  const boardFg = prop(p, 'board-fg') || fg || contrastText(boardBg)
+  const boardPad = prop(p, 'board-pad', pad)
+  const padBox = boxOf(pad)
+  const bodyStyle: StyleMap = boardOn
+    ? {
+        // 贴满宽度靠 flex 的 stretch：给了左右负外边距之后再写 width:100% 会算成「宽不变、整体左移」。
+        'align-self': 'stretch',
+        'background-color': boardBg,
+        padding: boardPad,
+        'box-sizing': 'border-box',
+        'margin-left': padBox && padBox.left !== 0 ? `-${padBox.left}px` : undefined,
+        'margin-right': padBox && padBox.right !== 0 ? `-${padBox.right}px` : undefined,
+        'margin-top': padBox && vAlign === 'start' && padBox.top !== 0 ? `-${padBox.top}px` : undefined,
+        'margin-bottom': padBox && vAlign === 'end' && padBox.bottom !== 0 ? `-${padBox.bottom}px` : undefined,
+      }
+    : { width: '100%' }
+
   const body = layoutBody(node, ctx, {
-    fg: color,
+    fg: boardOn ? boardFg : color,
     recolor: boolProp(p, 'recolor', true),
     flush: boolProp(p, 'flush', true),
-    style: { width: '100%' },
+    style: bodyStyle,
   })
   if (!body.trim()) return ''
 
@@ -1042,7 +1201,7 @@ function renderHero(node: ComponentNode, ctx: RenderContext): string {
     display: 'flex',
     'flex-direction': 'column',
     // 文字位置用 flex 对齐实现，不用 position：start=顶部 / center=居中 / end=底部。
-    'justify-content': align === 'start' ? 'flex-start' : align === 'center' ? 'center' : 'flex-end',
+    'justify-content': vAlign === 'start' ? 'flex-start' : vAlign === 'center' ? 'center' : 'flex-end',
     'box-sizing': 'border-box',
     margin: `0 0 ${gap}`,
     'margin-left': inset !== 0 ? `-${inset}px` : undefined,
@@ -1054,13 +1213,13 @@ function renderHero(node: ComponentNode, ctx: RenderContext): string {
     'aspect-ratio': aspect || undefined,
     'background-color': backgroundColor,
     'background-image': layers.length ? layers.join(', ') : undefined,
-    // 多层背景共用一组铺放参数：cover 让图铺满、居中裁切。
+    // 多层背景共用一组铺放参数：cover 让图铺满，位置默认居中裁切（`bg-position` 可改）。
     'background-size': image ? 'cover' : undefined,
-    'background-position': image ? 'center' : undefined,
+    'background-position': image ? bgPosition || 'center' : undefined,
     'background-repeat': image ? 'no-repeat' : undefined,
     'border-radius': radius !== '0' ? radius : undefined,
     overflow: radius !== '0' ? 'hidden' : undefined,
-    color,
+    color: boardOn ? boardFg : color,
   })
 
   return `<section style="${outer}">${body}</section>`
