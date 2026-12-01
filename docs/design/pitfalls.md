@@ -232,3 +232,51 @@ execFileSync('tar', ['-xzf', basename(tarball), '-C', 'unpacked'], { cwd: work }
 > 重生成链路（都在工作区）：`brand/tools/gen-motion.mjs` → `brand/tools/build-brand.py`（写品牌档案与组件库）→ `assets-src/rasterize.mjs`（logo/封面位图）。
 > 视觉验证：`shot-abc.mjs`（三套并排）/ `cmp-cover.mjs`（标题图高度对照）/ `final-shots.mjs`（三篇整页）。
 
+### 22.9 npm 发布后回查：把「传播慢」判成了「没发出去」（2026-11-30 / 12-01，连中两次）
+
+**症状**：发布 job 在 `Verify versions are live on npm` 红掉，日志末尾是
+`✗ @stylewx/xxx@0.8.x 两条查询路径均不可见`，后面还跟一句「不是「刚发完还在处理」」。
+事后 `npm view` 全都在。因为 tag / GitHub Release 建在回查之后，它们也没建出来 ——
+只能人工逐包核对再重跑 job。0.8.1（@stylewx/service）、0.8.2（@stylewx/mcp-server）各一次。
+
+**实测时间线**（`gh api repos/.../actions/runs/<id>/attempts/1/jobs` 取步骤时间，
+`npm view <pkg> time` 取 registry 记下的发布时间；两次的回查都跑满了 240s）：
+
+| 发布 | publish 步骤返回 | 回查窗口（240s） | 超时那刻缺的包 | 该包被 registry 记下的时刻 | 实际需要等 |
+| --- | --- | --- | --- | --- | --- |
+| 0.8.1 | 13:53:43Z | 13:53:43 → 13:57:43 | `@stylewx/service` | 13:58:40Z | 297s（超时后 57s） |
+| 0.8.2 | 04:15:46Z | 04:15:46 → 04:19:46 | `@stylewx/mcp-server` | 04:19:54Z | 248s（超时后 8s） |
+
+9 个包的可见时刻**全都晚于** publish 返回：0.8.1 落在 +41s…+297s，0.8.2 落在 +32s…+248s。
+`pnpm publish` 收到 201 时 packument 还没提交，之后每个包各自异步落盘，最慢的那个要等 4~5 分钟。
+**两次都不是「某条查询路径对该包长期不可见」，就是没等到。**
+
+**原因**：两处判断叠在一起放大了它。
+
+1. 预算 240s 正好压在实测尾部之内 —— 尾部是常态，不是异常。
+2. 回查失败会**跳过**「打 tag / 建 Release」：于是「还没轮到」变成「要人补一个 tag」，
+   而人补之前还得先手工 `npm view` 确认不是真失败。
+
+**防线**：
+
+- **预算 10 分钟**（实测最慢 297s 的约 2 倍）+ **1 分钟复核窗口**；间隔 5s 起、按 1.5 倍退避、封顶 60s。
+  复核窗口里精确端点与 packument **轮着再试** —— 超时那一刻只查一次 packument 不够：
+  0.8.1 的 @stylewx/service 是超时后 57s 才在**两条路径上同时**出现的。
+- **逐包记账**：日志写出每个包等了多久、本次最慢是谁。预算该不该调看这个数，不看手感。
+- **顺序解耦**（`release.yml`）：`Publish` → 回查（`continue-on-error`，只记录结论）→
+  打 tag（只看 Publish 是否成功）→ GitHub Release（只看回查结论）→ 最后一步把回查失败标红。
+  **判据是代价不对称**：tag 是对内承诺，漏建必须人工补（两次发布各补一次）；
+  Release 是对外公告，建在未确认的版本上会误导用户。所以 tag 只依赖「registry 已接受上传」，
+  Release 依赖「确认可见」，而失败一律由最后一步 `exit 1` 显式标红
+  （`continue-on-error` 会把失败吞成绿色，所以不能只靠它）。
+- **失败信息给动作而不是结论**：包名 + 实际等了多久 + `npm view <pkg>@<ver> version`。
+  能打印出版本号 → 重跑 job（发布与打 tag 都幂等）；报 404 → 才是这次真的没发上去。
+
+**闸门自测**：`scripts/ci/verify-release.test.mjs`（`node --test`，CI 的 `release-check` job 跑）。
+覆盖「慢包最终通过 / 精确端点 404 但 packument 已就绪 → 通过 / 真缺失 → 本地起 registry 桩 +
+真子进程断言 `exit 1`」。**没有为了提高通过率把闸门改成瞎过。**
+
+**能承诺到哪一步**：这套改法消掉的是「240s 预算不够」这一类误报，不是「以后不会再红」。
+若某次 npm 的尾部超过 11 分钟，回查仍会红 —— 那时失败信息会把包名与等待时长摆出来，
+按上面的动作核对即可。
+
