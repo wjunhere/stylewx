@@ -1,5 +1,13 @@
 # @stylewx/preview
 
+## 0.8.4
+
+### Patch Changes
+
+- Updated dependencies [833f0a7]
+  - @stylewx/components@0.8.4
+  - @stylewx/theme@0.8.4
+
 ## 0.8.3
 
 ### Patch Changes
