@@ -213,7 +213,16 @@
   .overlay.show .comp-item:nth-child(-n+8):nth-child(7){animation-delay:280ms}
   .overlay.show .comp-item:nth-child(-n+8):nth-child(8){animation-delay:320ms}
   .comp-detail{flex:1;min-width:0;display:flex;flex-direction:column}
-  .comp-head{padding:16px 20px 12px;border-bottom:1px solid var(--line2)}
+  /* 头部（组件名 / 描述 / 参数表 / 说明）只占「半屏以内的自然高度」，上限由 max-height 一票决定。
+     主人实测的问题：hero 这类长描述 + 7 个参数的组件自然高度 595px，弹窗只有 828px，
+     于是预览区只剩 120px，等于看不见。现在上限 50%，头部 376px、预览区 339px。
+     代价是参数表被压到 ~167px（内部滚动）—— 参数表本来就能滚，被挤没的预览区不能。
+     resize:vertical 让主人自己拖这条分界线：原生手柄，不写拖拽逻辑、不引依赖；
+     min-height 是拖到头的底线，否则压没了就再也抓不回手柄（compSelect 换组件时清掉手拖高度）。 */
+  .comp-head{flex:0 1 auto;display:flex;flex-direction:column;padding:16px 20px 12px;border-bottom:1px solid var(--line2);max-height:50%;min-height:120px;overflow:auto;resize:vertical}
+  /* 铁律：只有参数表允许被压（它自己会滚），其余块（描述/说明/按钮）保持原高度，
+     否则长描述或长说明会被压扁成裁切，比滚动更难读。 */
+  .comp-head>*{flex:none}
   .comp-name{font-size:var(--fs-title);font-weight:700;color:var(--fg);letter-spacing:-.01em}
   /* 组件名是等宽的 ::: 指令，用等宽字面而不是无衬线代码样式 */
   .comp-name code{font-family:var(--mono);font-size:var(--fs-body);font-weight:600;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-line);padding:1px 7px;border-radius:var(--m-r);margin-left:8px;vertical-align:2px}
@@ -223,8 +232,10 @@
      取值是作者最容易猜错的地方（tone 写错不报错，会**静默回退到 primary**），所以默认展开摆这里，
      而不是折叠进 details。取值列表来自组件目录（catalog.ts）的 props[].type，编辑器不自己维护一份。
      上限按「参数最多的组件」定：image / cover 各 7 个参数，渲染高度约 236px，
-     给到 300px 就不用内部滚动、也不会把预览挤没（最矮情况再用 34vh 兜一下）。 */
-  .comp-params{margin-top:12px;max-height:min(300px,34vh);overflow:auto;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--plane-2)}
+     给到 300px 就不用内部滚动（最矮情况再用 34vh 兜一下）。
+     但 300px 是上限，不是保证：头部封顶 50% 后剩下的高度由 flex 分配，它会缩到自己滚（见 .comp-head）。
+     min-height 是缩到底的底线：约两行半，再小就只剩表头了。 */
+  .comp-params{flex:0 1 auto;min-height:88px;margin-top:12px;max-height:min(300px,34vh);overflow:auto;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--plane-2)}
   .comp-params table{width:100%;border-collapse:collapse}
   .comp-params th{position:sticky;top:0;z-index:1;background:var(--plane-3);font-size:var(--fs-micro);font-weight:600;color:var(--muted);text-align:left;padding:6px 10px;white-space:nowrap;letter-spacing:.06em;text-transform:uppercase;font-family:var(--mono)}
   .comp-params td{border-top:1px solid var(--line2);padding:6px 10px;font-size:var(--fs-cap);line-height:1.55;color:var(--ink2);vertical-align:top}
@@ -244,12 +255,25 @@
   .comp-notes{margin-top:10px;font-size:var(--fs-cap);line-height:1.65;color:var(--muted)}
   .comp-notes>div{padding:2px 0 2px 10px;border-left:2px solid var(--line)}
   .comp-notes>div+div{margin-top:5px}
+  /* 说明默认折叠：hero 的实现说明有 100px 高，默认摊开等于替主人做决定。
+     折叠区里**只有** notes（作者可跳过的长文）；诊断留在外面常驻可见，见下面 .comp-diag。 */
+  .comp-notes-box{margin-top:10px;font-size:var(--fs-cap);line-height:1.65;color:var(--muted)}
+  .comp-notes-box>summary{padding:2px 0 2px 10px;border-left:2px solid var(--line);cursor:pointer;transition:color var(--t-fast) var(--ease)}
+  .comp-notes-box>summary:hover{color:var(--fg)}
+  .comp-notes-box>summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .comp-notes-box .comp-notes{margin-top:6px}
+  .comp-diags{margin-top:10px;font-size:var(--fs-cap);line-height:1.65;color:var(--muted)}
   .comp-diag{border-color:var(--warn);color:var(--warn)}
   .comp-diag.err{border-color:var(--err);color:var(--err)}
-  .comp-actions{display:flex;gap:8px;margin-top:12px}
+  /* 按钮行必须随时抓得到：头部被压小、或说明展开把内容顶出可视区时，
+     它贴在头部可视区底边停住，而不是被裁掉半截（不能把「插入到正文」藏在滚动里）。 */
+  .comp-actions{display:flex;gap:8px;margin-top:12px;position:sticky;bottom:0;z-index:2;background:var(--panel);padding:8px 0 2px}
   #compGen.dirty{color:var(--accent);border-color:var(--accent-line);background:var(--accent-soft)}
   /* 画布外的底板用与外壳同一纸底，让 390px 白面自己站住 */
-  .comp-preview-wrap{flex:1;min-height:0;overflow:auto;background:var(--plane-3);padding:18px;display:flex;justify-content:center;box-shadow:inset 0 1px 3px color-mix(in oklch,var(--fg) 4%,transparent)}
+  /* 兜底：任何情况下预览区不被压成一条。180px 不是随便挑的 —— 百分比下限（试过
+     min(400px,60%)）会在 92vh 的小窗口里把头部 + 预览 + 示例区的总高撑出弹窗，底部的
+     示例 Markdown 被裁掉；固定 180px 在 540px 高的窗口里仍然放得下。 */
+  .comp-preview-wrap{flex:1;min-height:180px;overflow:auto;background:var(--plane-3);padding:18px;display:flex;justify-content:center;box-shadow:inset 0 1px 3px color-mix(in oklch,var(--fg) 4%,transparent)}
   .comp-preview{width:390px;min-height:100%;border:1px solid var(--border);background:var(--surface);border-radius:var(--radius-sm);align-self:flex-start;box-shadow:var(--shadow)}
   .comp-src{border-top:1px solid var(--line2);background:var(--plane-3);max-height:170px;overflow:auto}
   .comp-src summary{padding:9px 20px;font-size:var(--fs-body);color:var(--muted);cursor:pointer;transition:color var(--t-fast) var(--ease)}
@@ -895,7 +919,11 @@
           <div class="comp-desc" id="compDesc">左侧列表可以搜索、点击查看效果</div>
           <div class="comp-slots" id="compSlots"></div>
           <div class="comp-params" id="compParams" style="display:none"></div>
-          <div class="comp-notes" id="compNotes" style="display:none"></div>
+          <div class="comp-diags" id="compDiags" style="display:none"></div>
+          <details class="comp-notes-box" id="compNotesBox" style="display:none">
+            <summary id="compNotesSum">说明</summary>
+            <div class="comp-notes" id="compNotes"></div>
+          </details>
           <div class="comp-actions">
             <button class="btn ink" id="compInsert" disabled>插入到正文</button>
             <button class="btn" id="compGen" disabled>生成示例</button>
@@ -1958,13 +1986,20 @@ function compPaintRows(){
     tr.classList.toggle('dirty', compValues[k]!==compInit[k]);
   });
 }
-// notes（组件自带的实现说明）+ 诊断（如模板缺参数）一处输出
+// notes（组件自带的实现说明）+ 诊断（如模板缺参数）分两处输出：
+// 说明进默认折叠的 <details>，诊断留在外面常驻 —— 出了问题必须一眼看到，不能藏在折叠区里。
 function compPaintNotes(extra){
-  const el=$('#compNotes'), parts=[];
-  if(compCurrent&&compCurrent.notes) parts.push('<div>'+esc(compCurrent.notes)+'</div>');
-  if(extra) parts.push('<div>'+esc(extra)+'</div>');
-  (compDiags||[]).forEach(d=>{ if(d.level==='info') return; parts.push('<div class="comp-diag'+(d.level==='error'?' err':'')+'">'+esc(d.message)+'</div>'); });
-  el.innerHTML=parts.join(''); el.style.display=parts.length?'':'none';
+  const notes=[], diags=[];
+  if(compCurrent&&compCurrent.notes) notes.push('<div>'+esc(compCurrent.notes)+'</div>');
+  if(extra) notes.push('<div>'+esc(extra)+'</div>');
+  (compDiags||[]).forEach(d=>{ if(d.level==='info') return; diags.push('<div class="comp-diag'+(d.level==='error'?' err':'')+'">'+esc(d.message)+'</div>'); });
+  const box=$('#compNotesBox'), body=$('#compNotes'), sum=$('#compNotesSum');
+  body.innerHTML=notes.join('');
+  sum.textContent='说明 · '+notes.length+' 条';
+  box.style.display=notes.length?'':'none';
+  if(!notes.length) box.open=false;
+  const de=$('#compDiags');
+  de.innerHTML=diags.join(''); de.style.display=diags.length?'':'none';
 }
 function compSyncDirty(){
   const n=compDirtyCount();
@@ -2006,6 +2041,9 @@ function compSelect(name){
   $('#compDesc').textContent=c.summary||'';
   $('#compSlots').textContent='可定制部位：'+(c.slots||['root','*']).join(' / ');
   compRenderParams(c);
+  // 换组件就拆掉上一只手拖出来的分界线：不同组件的头部高度差很大，留着旧高度不是「记住偏好」，而是把新组件的说明挤成截断
+  const head=document.querySelector('#compOverlay .comp-head'); if(head) head.style.height='';
+  $('#compNotesBox').open=false;
   $('#compSrc').textContent=c.sample||'';
   const srcBox=document.querySelector('.comp-src'); if(srcBox) srcBox.open=false;
   $('#compEmpty').style.display='none';
@@ -2044,6 +2082,7 @@ async function openComponentLibrary(){
   $('#compPreview').style.display='none';
   $('#compList').innerHTML='';
   $('#compInsert').disabled=true; $('#compCopy').disabled=true; $('#compGen').disabled=true; $('#compReset').disabled=true;
+  $('#compNotesBox').style.display='none'; $('#compNotesBox').open=false; $('#compDiags').style.display='none';
   try{
     const d=await api('/editor/api/component-previews',{theme:currentTheme()});
     compPreviews=d.previews||[];
