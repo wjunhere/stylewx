@@ -643,7 +643,9 @@ export const COMPONENT_CATALOG: ComponentSpec[] = [
     name: 'progress',
     category: 'interactive',
     summary: '进度条：进入文章后从 0 生长到指定百分比。',
-    example: `:::progress{value="72" label="完成度" tone="primary"}
+    // 旧示例带了 tone="primary"，而 progress **没有** tone 参数（未知参数诊断会直接报它，
+    // 编辑器面板插入的也是这条示例）—— 顺手改掉，不是新增能力。
+    example: `:::progress{value="72" label="完成度"}
 :::`,
     props: [
       { name: 'value', type: '0-100', description: '百分比' },

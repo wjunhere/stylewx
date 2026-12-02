@@ -499,7 +499,7 @@
   .table-picker .tcell:hover{background:var(--accent);transform:scale(1.08)}
   .tm-picker{position:fixed;z-index:70;background:var(--plane-3);border:1px solid var(--line);border-radius:var(--radius);padding:6px;display:none;min-width:200px;max-height:62vh;overflow:auto;box-shadow:var(--lift-2);animation:pop var(--t-base) var(--ease) both}
   .tm-head{padding:8px 10px 5px;font-family:var(--mono);font-size:var(--fs-micro);font-weight:500;color:var(--muted);letter-spacing:.14em;text-transform:uppercase}
-  .tm-opt .tm-sub{margin-left:auto;font-size:var(--fs-cap);color:var(--muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tm-opt .tm-sub{margin-left:auto;font-size:var(--fs-cap);color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tm-opt .tm-del{margin-left:6px;border:0;background:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;padding:0 5px;border-radius:5px;transition:color var(--t-fast) var(--ease),background var(--t-fast) var(--ease)}
   .tm-opt:hover .tm-del{color:var(--err);background:var(--fg-soft)}
   .tm-opt{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:8px 11px;border:1px solid transparent;background:none;border-radius:var(--radius-sm);color:var(--fg);font-size:var(--fs-body);text-align:left;cursor:pointer;transition:background var(--t-fast) var(--ease),box-shadow var(--t-fast) var(--ease)}
@@ -1688,16 +1688,19 @@ function insertCallout(type,title){
 }
 // ---- 富组件插入 ----
 // 在光标处插入一段块级内容，并把光标放到合适位置
-function insertBlock(block, caretMarker){
+// opts.select=true 时把 caretMarker 整段**选中**（而不是只躺光标），用于「插入后直接改写参数值」
+function insertBlock(block, caretMarker, opts){
   const ta=$('#md'), s=ta.selectionStart, e=ta.selectionEnd, v=ta.value;
   pushUndo(v);
   const lead = s>0 && v[s-1] !== '\n' ? '\n\n' : '';
   const tail = v[e] && v[e] !== '\n' ? '\n\n' : '';
   const text = lead + block + tail;
   ta.value = v.slice(0,s) + text + v.slice(e);
-  const marker = caretMarker ? text.indexOf(caretMarker) : -1;
-  const pos = marker >= 0 ? s + marker : s + lead.length + block.length;
-  ta.selectionStart = ta.selectionEnd = pos;
+  // 标记只在 block 里找：短标记（"0"、"3"）不会被 lead/tail 或紧邻的正文撞走
+  const at = caretMarker ? block.indexOf(caretMarker) : -1;
+  const pos = at >= 0 ? s + lead.length + at : s + lead.length + block.length;
+  ta.selectionStart = pos;
+  ta.selectionEnd = at >= 0 && opts && opts.select ? pos + caretMarker.length : pos;
   ta.focus(); render(); saveSnap();
 }
 // 自定义组件的插入片段：用 defaults 预填参数
@@ -1715,46 +1718,47 @@ function userComponentOpt(c){
   };
 }
 
-// 打开组件面板：内置组件 + 本地自定义组件（数量从 catalog 实时取，不写死）（实时从组件库读取）
+// 打开组件面板。
+// 内置那份**从服务端组件目录生成**（GET /editor/api/palette ← packages/components/src/catalog.ts），
+// 这里不再手抄清单：catalog 加个组件，刷新面板即见（以前手抄的 22 项里九个版式原语一条都没有）。
+// 「我的组件」仍走 /editor/api/components（专指用户自定义组件）。
+function paletteOpt(c){
+  return {
+    label: c.name,
+    hint: c.summary,
+    // 插入 catalog 的 example；插入后选中第一个参数值，方便直接改写
+    action: ()=>insertBlock(c.example, c.selectText||'', {select:true}),
+  };
+}
 async function openComponentPicker(btn){
-  let user=[];
+  const opts=[{ label: "组件库预览…", hint: "看每个组件渲染后的效果", action: () => openComponentLibrary() }];
+  let palette=null, user=[];
+  try{ palette=await api('/editor/api/palette'); }catch(e){ /* 降级：只显示「我的组件」 */ }
   try{
     const d=await api('/editor/api/components');
     user=(d.components||[]).map(userComponentOpt);
   }catch(e){ /* 组件库不可读时只显示内置组件 */ }
-  const opts=[
-    { label: "组件库预览…", hint: "看每个组件渲染后的效果", action: () => openComponentLibrary() },
-    { head: true, label: "插入组件" },
-    ...COMPONENT_OPTS,
-    ...(user.length ? [{ head: true, label: "我的组件" }, ...user] : []),
-  ];
+  const cats=(palette&&palette.categories)||[];
+  const list=(palette&&palette.components)||[];
+  if(list.length){
+    const byCat=new Map();
+    for(const c of list){
+      if(!byCat.has(c.category)) byCat.set(c.category, []);
+      byCat.get(c.category).push(paletteOpt(c));
+    }
+    const pushed=new Set();
+    for(const cat of cats){
+      const items=byCat.get(cat.key); if(!items) continue;
+      opts.push({head:true, label:cat.label}, ...items); pushed.add(cat.key);
+    }
+    // 目录里有分类没被 categories 列到时也不能丢条目（否则组件会默默消失）
+    for(const [key, items] of byCat) if(!pushed.has(key)) opts.push({head:true, label:items[0]?.categoryLabel||key}, ...items);
+  }else{
+    opts.push({ head:true, label: "内置组件目录读取失败，只能插入我的组件" });
+  }
+  if(user.length) opts.push({ head: true, label: "我的组件" }, ...user);
   showTmPicker(btn, opts);
 }
-
-const COMPONENT_OPTS=[
-  {label:'封面头图', action:()=>insertBlock(':::cover{title="文章标题" subtitle="SUBTITLE" author="作者" date="2025 · 09"}\n:::', '文章标题')},
-  {label:'目录（自动生成）', action:()=>insertBlock(':::toc{title="本文目录" max-level="2"}\n:::', '')},
-  {label:'章节标题（带序号）', action:()=>insertBlock(':::section-title{index="01" title="章节标题" subtitle="SUBTITLE"}\n:::', '章节标题')},
-  {label:'卡片', action:()=>insertBlock(':::card{title="卡片标题" tone="primary"}\n正文内容……\n:::', '卡片标题')},
-  {label:'提示框', action:()=>insertBlock(':::callout{type="tip" title="提示"}\n内容……\n:::', '提示')},
-  {label:'引用卡片', action:()=>insertBlock(':::quote{author="作者" source="出处"}\n引用内容……\n:::', '引用内容')},
-  {label:'分割线（波浪）', action:()=>insertBlock(':::divider{style="wave" tone="primary"}\n:::', '')},
-  {label:'标签徽章', action:()=>insertBlock(':::badge{text="标签" tone="primary"}\n:::', '标签')},
-  {label:'呼吸强调', action:()=>insertBlock(':::pulse{text="重点提示" tone=\"danger\"}\n:::', '重点提示')},
-  {label:'描边动画', action:()=>insertBlock(':::draw{shape="underline" tone="primary" text="重点句"}\n:::', '重点句')},
-  {label:'单图 + 图注', action:()=>insertBlock(':::image{src="https://" caption="图注文字" shadow="true"}\n:::', 'https://')},
-  {label:'图库（多图网格）', action:()=>insertBlock(':::gallery{cols="2" caption="图组说明"}\n![图一](https://)\n![图二](https://)\n:::', 'https://')},
-  {label:'自动轮播', action:()=>insertBlock(':::carousel{height="200" interval="3"}\n![一](https://)\n![二](https://)\n![三](https://)\n:::', 'https://')},
-  {label:'图文卡片', action:()=>insertBlock(':::image-card{src="https://" title="卡片标题" desc="一句话描述" layout="left"}\n:::', '卡片标题')},
-  {label:'时间线', action:()=>insertBlock(':::timeline{title="时间线"}\n- 2024 | 第一件事\n- 2025 | 第二件事\n:::', '时间线')},
-  {label:'步骤条', action:()=>insertBlock(':::steps{layout="vertical"}\n1. 第一步 | 说明\n2. 第二步 | 说明\n:::', '步骤条')},
-  {label:'左右对比', action:()=>insertBlock(':::compare{layout="stack"}\n| 旧方案 | 新方案 |\n| --- | --- |\n| A | B |\n:::', '旧方案')},
-  {label:'进度条', action:()=>insertBlock(':::progress{value="72" label="完成度"}\n:::', '完成度')},
-  {label:'点击展开', action:()=>insertBlock(':::reveal{label="点击查看答案"}\n答案内容……\n:::', '答案内容')},
-  {label:'局部背景块', action:()=>insertBlock(':::background{tone="primary" variant="gradient"}\n内容……\n:::', '内容……')},
-  {label:'整篇画布（包裹全文）', action:()=>insertBlock('::::canvas{tone="paper" padding="18px 16px"}\n\n（把正文放进这里）\n\n::::', '（把正文放进这里）')},
-  {label:'结尾卡片', action:()=>insertBlock(':::end-card{title="感谢阅读" footer="stylewx"}\n如果这篇对你有帮助，欢迎转发。\n:::', '感谢阅读')},
-];
 // 在光标处插入 cols 列 × rows 行（首行表头）的 Markdown 表格
 function insertTable(cols, rows){
   const ta=$('#md'), s=ta.selectionStart;

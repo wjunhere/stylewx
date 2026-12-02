@@ -20,7 +20,8 @@
 **本地 Web 编辑器**
 - `stylewx --transport http` 时，除 `/mcp` 外还提供：
   - `GET /editor` —— 单页编辑器（`apps/mcp-server/editor.html`，零依赖 HTML/JS，布局参考 WeMD：左侧 Markdown 编辑、主题面板、右侧 390px 实时预览）。
-  - `GET /editor/api/themes`、`POST /editor/api/render`、`/generate`、`/savetheme`、`/validate`、`/publish`、`GET /editor/api/export` 等 JSON 端点（复用同一编排与依赖注入）。
+  - `GET /editor/api/themes`、`POST /editor/api/render`、`/generate`、`/savetheme`、`/validate`、`/publish`、`GET /editor/api/export`、
+    `GET /editor/api/palette`（内置组件目录，见 §17）等 JSON 端点（复用同一编排与依赖注入）。
 - 交互：写 Markdown → 选/生成/保存主题 → 实时预览 → 校验 → 复制 HTML / 复制到公众号 / 一键发布草稿箱。
 - 还提供：`POST /editor/api/optimize`（AI 优化正文，需 LLM）；「图床设置」开关控制发布时是否把外链图搬运到微信素材库（`publisher.publishDraft` 的 `relocate` 参数）。
 - `LlmClient.completeText` 对 Responses 端点需带 `text: { format: { type: 'text' } }`，否则取不到 `output_text`（AI 优化也因此可跑通）。
@@ -134,8 +135,39 @@ GET  /editor/api/components          → { components: [...本地自定义组件
 POST /editor/api/delete-component    → { name }
 ```
 
-编辑器打开面板时实时拉取，拼成「内置 22 项 + 我的组件分组」。
+编辑器打开面板时实时拉取，拼成「内置 + 我的组件分组」。
 自定义组件项由 `defaults` 预填参数，并在面板里直接带一个 `×` 删除（删除不需要回 MCP 工具）。
+
+### 17.1 内置那份也改成生成（这次的转向）
+
+上面「不把内置列表搬到后端」的结论在**组件数还只有 22 个**时成立：手抄能全，中文标签也确实好读。
+它后来破了两个口子：
+
+1. **九个版式原语一条都不在面板里**（`:::bleed` / `:::screen` / `:::overlap` / `:::vtext` /
+   `:::fold` / `:::hero` / `:::hscroll` / `:::split` / `:::col`，见 `poster-layout.md §35`）。
+   它们是「先搭版面再放内容」的入口，人却只能在 Markdown 面板里**手打参数名**。
+2. 手抄件混进过一次 `tone=\"danger\"`（单引号字符串里多余的转义）——
+   求值后其实不掉反斜杠，但这种「靠人眼看引号」的错误每加一条就重赌一次。
+
+现在内置那份由服务端从 `packages/components/src/catalog.ts` 生成：
+
+```
+GET  /editor/api/palette  → { categories: [{key,label}], components: [{name,category,categoryLabel,summary,example,selectText}] }
+```
+
+- `example` 就是 catalog 里的示例（可直接插入正文），`selectText` 是示例里第一个
+  `key="value"` 的值 —— 插入后**自动选中**它（图片地址、标题），落地就能改。
+- 面板按 `category` 分组（图片 / 结构 / 装饰 / 交互 / 文章级 + 我的组件），组名与 summary
+  也由服务端给，前端不再抄一份「分类 → 中文」映射。
+- **代价**：面板行变成 `screen` + 摘要截断，丢掉「封面头图」那类手写中文标签。
+  换来的是「加组件只改 catalog，刷新即见」。
+- `/editor/api/components` 语义不动（专指我的组件），两件事别合并。
+
+防线（缺一条就会慢慢退回手抄）：
+- `editor-palette.test.ts` 断言目录**含全部 catalog 组件**，且每条 `example` 真渲染**无诊断**
+  （参数名写错在这里红，靠 §22.10 的未知参数诊断）；
+- `pnpm brand:check` 里 `check-editor.mjs` 第 9 组：`editor.html` **不得再出现**手抄的
+  `insertBlock(':::名字…')`（只放行 mermaid 图型骨架），且必须调用 `/editor/api/palette`。
 
 ### 为什么值得单独做
 

@@ -12,6 +12,7 @@ import { basename, resolve, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createMcpServer } from './server.js'
+import { handleEditorPalette } from './editor-palette.js'
 import {
   loadLlmConfigFromEnv,
   LlmClient,
@@ -196,6 +197,10 @@ async function handleEditorApi(
         return respondErrorOrSend(res, error)
       }
     }
+    // 内置组件目录（编辑器「富组件」面板）：从 COMPONENT_CATALOG 生成，加组件不用再动 editor.html。
+    // 与下面的 /editor/api/components（专指「我的组件」）是两件事，别合并。
+    if (handleEditorPalette(req, res, path)) return
+
     if (path === '/editor/api/components' && req.method === 'GET') {
       try {
         const { components } = listSavedComponents()

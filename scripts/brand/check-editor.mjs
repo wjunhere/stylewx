@@ -164,6 +164,27 @@ externals.length === 0
 if (/rel="icon" href="data:image\/svg\+xml/.test(html)) ok('favicon 内联（/editor 是独立页面，不能靠相对路径）')
 else bad('favicon 不是内联 data URI')
 
+/* ── 9. 组件面板不许再手抄 ─────────────────────────────────────── */
+console.log('\n组件面板')
+// 面板条目一律由服务端目录生成：GET /editor/api/palette ← packages/components/src/catalog.ts。
+// 以前这里是一份写死的 COMPONENT_OPTS（22 项），九个版式原语（:::bleed / :::screen /
+// :::hscroll …）一条都没有，还混进过一次 `tone=\"danger\"` —— 模板字符串里引号转义错，
+// 插到正文里真的带反斜杠（现在插的是 catalog 的 example，带不进反斜杠）。
+// 唯一允许的内联 `:::` 是 MERMAID_BLOCK 的图型骨架：那是 mermaid 源码模板，
+// 不是「组件目录条目」，而且它有自己的菜单。
+if (/COMPONENT_OPTS/.test(html)) bad('editor.html 里又出现了 COMPONENT_OPTS 手抄数组 —— 面板必须从 /editor/api/palette 生成')
+const INLINE_ALLOWED = new Set(['mermaid'])
+const inlineComponents = [...html.matchAll(/insertBlock\(\s*'(:{3,4})([a-z][a-z0-9-]*)/g)].map((m) => m[2])
+const inlined = [...new Set(inlineComponents.filter((n) => !INLINE_ALLOWED.has(n)))]
+inlined.length === 0
+  ? ok(`没有手抄的组件示例（内联 ::: 仅 ${[...new Set(inlineComponents)].join(', ') || '无'}）`)
+  : bad(`editor.html 里又有手抄的组件示例：${inlined.map((n) => ':::' + n).join(', ')} —— 组件目录在 catalog.ts，别抄到前端`)
+// 开头是 `/` 的字面量别紧跟在上一行表达式后面：ASI 会把它当除号，整个文件语法错
+const paletteSrc = /\/editor\/api\/palette/.test(html)
+paletteSrc
+  ? ok('面板数据源指向 /editor/api/palette')
+  : bad('editor.html 没有调用 /editor/api/palette —— 面板数据源断了')
+
 /* ── 报告 ─────────────────────────────────────────────────────────── */
 if (warn.length) {
   console.log('\n提示')
