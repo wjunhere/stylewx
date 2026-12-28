@@ -503,18 +503,10 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
             '请配置环境变量 WECHAT_APP_ID 与 WECHAT_APP_SECRET 后重启服务。',
           )
         }
-        let content: string
-        if (args.html) {
-          content = args.html
-        } else if (args.markdown) {
-          if (!args.theme) throw serviceError('invalid_theme', '缺少 theme：使用 markdown 发布时需提供主题。', '请提供 theme 对象，或改用 html 参数。')
-          const preview = await renderPreview(args.markdown, resolveTheme(args.theme))
-          content = preview.html
-        } else {
-          throw serviceError('missing_content', '缺少正文内容。', '请提供 markdown 或 html 至少其一。')
-        }
         const result = await publishDraft(deps.wechat, {
-          content,
+          content: args.html,
+          markdown: args.markdown,
+          theme: args.theme,
           title: args.title,
           author: args.author,
           digest: args.digest,
@@ -526,6 +518,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
           // 不解析就会被拿去 HTTP 请求。相对路径以 `brand` 为基准。
           resolveLocal: (src) => resolveLocalImage(src, args.brand ? { brand: args.brand } : undefined),
         })
+        if ('error' in result) return errorResultFrom(result)
         return textResult(result)
       } catch (error) {
         return errorResultFrom(error)

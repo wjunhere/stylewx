@@ -89,9 +89,11 @@ function splitDeclarations(style: string): string[] {
 async function uploadRef(
   src: string,
   client: WeChatClient,
-  resolveLocal?: RelocateOptions['resolveLocal'],
+  options: RelocateOptions,
 ): Promise<{ url: string; media_id: string }> {
-  const local = resolveLocal?.(src)
+  if (options.checkOnly) throw new Error('请开启自动上传，或使用微信素材库图片。')
+  const local = options.resolveLocal?.(src)
+  if (!local && !/^https?:\/\//i.test(src)) throw new Error('无法读取本地图片，请检查文件路径或品牌目录。')
   const { bytes, mimeType } = local ?? (await client.downloadImage(src))
   const uploaded = await client.uploadImage(bytes, guessFilename(src), mimeType)
   return { url: uploaded.url ?? uploaded.media_id, media_id: uploaded.media_id }
@@ -167,7 +169,7 @@ async function processImages(
   node: HastNode,
   client: WeChatClient,
   result: RelocateResult,
-  resolveLocal?: RelocateOptions['resolveLocal'],
+  options: RelocateOptions,
 ): Promise<void> {
   if (!isElement(node)) return
 
@@ -177,12 +179,13 @@ async function processImages(
   if (srcKey) {
     const src = node.properties[srcKey]
     if (typeof src !== 'string' || !src.trim()) {
-      result.skipped.push(String(src ?? '(no src)'))
+      result.failed.push({ src: tag, reason: '正文图片没有地址。' })
     } else if (isWechatImage(src)) {
       result.skipped.push(src)
     } else {
       try {
-        const uploaded = await uploadRef(src, client, resolveLocal)
+        const uploaded = await uploadRef(src, client, options)
+        if (!isWechatImage(uploaded.url)) throw new Error('上传后未取得微信图片地址。')
         node.properties[srcKey] = uploaded.url
         // SVG <image> 统一用 href（SVG2），避免微信剥离 xlink:href
         if (tag === 'image' && srcKey === 'xlinkHref') {
@@ -209,7 +212,7 @@ async function processImages(
           continue
         }
         try {
-          const uploaded = await uploadRef(src, client, resolveLocal)
+          const uploaded = await uploadRef(src, client, options)
           mapping.set(src, uploaded.url)
           record(result, src, uploaded)
         } catch (error) {
@@ -222,7 +225,7 @@ async function processImages(
   }
 
   if (node.children) {
-    for (const child of node.children) await processImages(child, client, result, resolveLocal)
+    for (const child of node.children) await processImages(child, client, result, options)
   }
 }
 
@@ -255,6 +258,8 @@ function findUnrelocatedBackgrounds(node: HastNode, out: string[]): void {
  *   为什么做成钩子：publisher 只负责微信协议，不该知道本地文件系统长什么样。
  */
 export interface RelocateOptions {
+  /** 关闭自动搬运时仍需检查所有图片，不能静默丢图。 */
+  checkOnly?: boolean
   /** 把非 http(s) 引用解析回字节；返回 undefined 则交回默认 HTTP 下载。 */
   resolveLocal?: (src: string) => { bytes: Uint8Array; mimeType: string } | undefined
 }
@@ -271,7 +276,7 @@ export async function relocateExternalImages(
 
   const result: RelocateResult = { html: '', uploaded: [], skipped: [], failed: [] }
   if (tree.children) {
-    for (const child of tree.children) await processImages(child, client, result, options.resolveLocal)
+    for (const child of tree.children) await processImages(child, client, result, options)
   }
   // 发布前硬断言：背景图必须已经是微信图床地址。
   // 为什么不能只靠「上传失败」那条路径：草稿 API 对**外链**背景图的处理是把整条 style 属性清空
@@ -288,6 +293,6 @@ export async function relocateExternalImages(
         '读者端看到的是一块没有样式的空白。请把这张图先上传到素材库，或给它一个能上传的来源。',
     })
   }
-  result.html = String(processor.stringify(tree as never))
+  result.html = options.checkOnly ? html : String(processor.stringify(tree as never))
   return result
 }
