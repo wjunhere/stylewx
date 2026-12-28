@@ -176,10 +176,12 @@ describe('relocateExternalImages', () => {
       '<section style="background-image:url(https://example.com/bg.png)">x</section>',
       client,
     )
-    // 发布前硬断言：背景图不是微信图床地址 → 草稿 API 会把整条 style 清空，必须点名报出来
+    // 上传结果缺少有效微信图片 URL：直接判定该来源失败，不能拿 media_id 当 URL 写进背景
+    expect(result.uploaded).toEqual([])
     expect(result.failed).toHaveLength(1)
-    expect(result.failed[0]?.src).toBe('only_media_id')
-    expect(result.failed[0]?.reason).toContain('整条 style 属性清空')
+    expect(result.failed[0]?.src).toBe('https://example.com/bg.png')
+    expect(result.failed[0]?.reason).toContain('上传后未取得微信图片地址')
+    expect(result.html).toContain('https://example.com/bg.png')
   })
 
   it('背景图已经是微信图床时不重复搬运', async () => {

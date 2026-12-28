@@ -54,6 +54,7 @@ export class WeChatClient {
   private readonly appId: string
   private readonly appSecret: string
   private tokenCache: TokenCache | null = null
+  private tokenPromise: Promise<string> | null = null
 
   constructor(config: PublisherConfig) {
     const http = toHttpConfig(config)
@@ -72,6 +73,16 @@ export class WeChatClient {
     if (this.tokenCache && this.tokenCache.expiresAt - TOKEN_REFRESH_EARLY_MS > now) {
       return this.tokenCache.token
     }
+    // 并发上传时合并首次取票，避免同时打出多次 token 请求。
+    if (!this.tokenPromise) {
+      this.tokenPromise = this.fetchAccessToken(now).finally(() => {
+        this.tokenPromise = null
+      })
+    }
+    return this.tokenPromise
+  }
+
+  private async fetchAccessToken(now: number): Promise<string> {
     const url =
       `${this.baseUrl}/cgi-bin/token?grant_type=client_credential` +
       `&appid=${encodeURIComponent(this.appId)}&secret=${encodeURIComponent(this.appSecret)}`
@@ -91,6 +102,7 @@ export class WeChatClient {
   /** 强制清空 token 缓存（测试用 / 手动刷新）。 */
   clearTokenCache(): void {
     this.tokenCache = null
+    this.tokenPromise = null
   }
 
   /**

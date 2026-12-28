@@ -31,6 +31,8 @@ export interface PublishParams {
   coverPalette?: { top?: string; bottom?: string }
   /** 把非 http(s) 图片引用解析回字节（编辑器资产库 / 本地路径）。 */
   resolveLocal?: (src: string) => { bytes: Uint8Array; mimeType: string } | undefined
+  /** 图片搬运/上传的最大并发数，默认 4；与 relocateExternalImages 的 concurrency 同口径。 */
+  concurrency?: number
 }
 
 export interface PublishResult {
@@ -58,8 +60,11 @@ async function resolveThumbMediaId(
     const thumb = await client.uploadThumb(params.coverData.bytes, `cover.${ext}`, params.coverData.mimeType)
     return thumb.media_id
   }
-  // 1. 优先使用显式封面图
+  // 1. 优先使用显式封面图；与正文/背景/SVG 同源时复用已上传素材，不重复上传
   if (params.coverImage) {
+    const coverSource = params.coverImage.trim()
+    const reused = uploaded.find((item) => item.original === coverSource)
+    if (reused) return reused.media_id
     const thumb = await loadCover(params.coverImage, client, params.resolveLocal)
     return thumb.media_id
   }
@@ -170,6 +175,7 @@ export async function publishDraft(
   const relocated = await relocateExternalImages(params.content, client, {
     resolveLocal: params.resolveLocal,
     checkOnly: params.relocate === false,
+    concurrency: params.concurrency,
   })
   const first = relocated.failed[0]
   if (first) {
