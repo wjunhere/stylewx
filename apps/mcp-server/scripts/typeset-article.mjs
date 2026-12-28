@@ -35,7 +35,12 @@ function call(client, name, args, long = false) {
 const PRESET_BY_TYPE = { literary: 'magazine', essay: 'magazine', tech: 'tech-minimal', business: 'business', news: 'gov-red' }
 
 async function main() {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [serverEntry, '--transport', 'stdio'], env: { ...process.env } })
+  // 本脚本依赖 analyze_article / generate_theme（仅 full 模式）；未显式指定时按 full 启动。
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverEntry, '--transport', 'stdio'],
+    env: { ...process.env, STYLEWX_MCP_TOOLSET: process.env.STYLEWX_MCP_TOOLSET ?? 'full' },
+  })
   const client = new Client({ name: 'stylewx-typeset', version: '1.0.0' })
   await client.connect(transport)
   console.log('[MCP] tools:', (await client.listTools()).tools.map((t) => t.name).join(', '))

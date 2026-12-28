@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createMcpServer } from './server.js'
+import { resolveMcpToolset } from './tools.js'
 import { handleEditorPalette } from './editor-palette.js'
 import {
   loadLlmConfigFromEnv,
@@ -592,6 +593,8 @@ async function runHttp(port: number): Promise<void> {
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2))
+  // 在启动阶段就校验工具集环境变量：stdio 与 HTTP 都立即拒绝非法值，而不是等首个 /mcp 会话。
+  resolveMcpToolset()
   if (options.transport === 'http') {
     await runHttp(options.port)
   } else {

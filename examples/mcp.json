@@ -8,6 +8,7 @@
         "stdio"
       ],
       "env": {
+        "STYLEWX_MCP_TOOLSET": "lean",
         "WECHAT_APP_ID": "你的公众号AppID",
         "WECHAT_APP_SECRET": "你的公众号AppSecret",
         "LLM_BASE_URL": "https://api.openai.com/v1",

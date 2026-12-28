@@ -49,10 +49,12 @@ function assert(cond, msg) {
   if (!cond) throw new Error('断言失败: ' + msg)
 }
 
+const env = { ...process.env }
+delete env.STYLEWX_MCP_TOOLSET // 明确验证未设置时的默认 lean
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [serverEntry, '--transport', 'stdio'],
-  env: { ...process.env },
+  env,
 })
 const client = new Client({ name: 'stylewx-workflow', version: '1.0.0' })
 await client.connect(transport)
@@ -66,7 +68,7 @@ const call = async (name, args) => {
 // 0) 工具面
 const tools = (await client.listTools()).tools.map((t) => t.name).sort()
 console.log('[0] 工具数 =', tools.length)
-assert(tools.length === 15, '应有 15 个工具')
+assert(tools.length === 14, '默认 lean 应有 14 个工具')
 assert(tools.includes('tweak_theme') && tools.includes('render_fragment') && tools.includes('save_article'), '缺新工具')
 
 // 1) 查组件
@@ -119,4 +121,4 @@ console.log('[6] 读回长度 =', (back.markdown ?? '').length, '| 一致 =', ba
 assert(back.markdown === full, '读回内容应与落盘一致')
 
 await client.close()
-console.log('\n✅ 分步工作流端到端通过（15 工具 / 微调 / 逐段 / 整篇 / 交接读回）')
+console.log('\n✅ 分步工作流端到端通过（默认 lean 14 工具 / 微调 / 逐段 / 整篇 / 交接读回）')

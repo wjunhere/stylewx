@@ -51,7 +51,7 @@ else process.on('exit', () => rmSync(work, { recursive: true, force: true }))
 const pkgRoot = installArtifact(repoRoot, work, manifest)
 const env = { ...process.env, HOME: work, USERPROFILE: work }
 for (const key of Object.keys(env)) {
-  if (/^(STYLEWX_|WECHAT_|NODE_PATH$)/i.test(key)) delete env[key]
+  if (/^(STYLEWX_|WECHAT_|LLM_|NODE_PATH$)/i.test(key)) delete env[key]
 }
 
 /* ── 3. 产物结构 ─────────────────────────────────────────────────────── */
@@ -61,8 +61,14 @@ packedManifest.version === expectedVersion
   ? pass(`包内版本一致：${packedManifest.version}`)
   : fail(`包内版本不一致：${packedManifest.version} ≠ ${expectedVersion}`)
 
-for (const rel of ['dist/index.js', 'editor.html', 'LICENSE', 'README.md']) {
+for (const rel of ['dist/index.js', 'editor.html', 'LICENSE', 'README.md', 'TOOLSET.md']) {
   existsSync(join(pkgRoot, rel)) ? pass(`包含 ${rel}`) : fail(`缺少 ${rel}`)
+}
+if (existsSync(join(pkgRoot, 'TOOLSET.md'))) {
+  const toolsetDoc = readFileSync(join(pkgRoot, 'TOOLSET.md'), 'utf8')
+  toolsetDoc.includes('STYLEWX_MCP_TOOLSET') && toolsetDoc.includes('full')
+    ? pass('TOOLSET.md 随包发布且含工具集说明')
+    : fail('TOOLSET.md 缺少 STYLEWX_MCP_TOOLSET / full 说明')
 }
 
 /* ── 4. 握手真跑 ─────────────────────────────────────────────────────── */
@@ -72,48 +78,175 @@ console.log('\n真跑 stdio server（真实进程 + 真实 Client）')
 const probeFile = join(pkgRoot, 'verify-probe.mjs')
 copyFileSync(new URL('./artifact-probe.mjs', import.meta.url), probeFile)
 
-let result
-try {
-  const out = execFileSync(process.execPath, [probeFile, join(repoRoot, 'examples/poster-layout.md')], {
-    env,
-    cwd: pkgRoot,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    encoding: 'utf8',
-    timeout: 60_000,
-  })
-  // server 会往 stdout 打日志，取最后一行 JSON
-  const line = out.trim().split('\n').filter((l) => l.startsWith('{')).pop()
-  result = JSON.parse(line)
-  pass('render_fragment 海报结构正确，诊断为空，校验通过，无截图')
-} catch (error) {
-  fail(`起产物进程失败：${error.stderr?.toString().slice(0, 600) ?? error.message}`);
+const LEAN_TOOLS = [
+  'brand_apply',
+  'brand_interview',
+  'brand_list',
+  'brand_save',
+  'list_components',
+  'list_themes',
+  'publish_draft',
+  'render_fragment',
+  'render_preview',
+  'review_article',
+  'save_article',
+  'save_theme',
+  'tweak_theme',
+  'validate_article',
+]
+const FULL_TOOLS = [
+  'analyze_article',
+  'brand_apply',
+  'brand_attach_assets',
+  'brand_delete',
+  'brand_doctor',
+  'brand_export',
+  'brand_import',
+  'brand_interview',
+  'brand_learn',
+  'brand_list',
+  'brand_save',
+  'brand_validate',
+  'delete_component',
+  'export_theme',
+  'generate_theme',
+  'list_components',
+  'list_saved_themes',
+  'list_themes',
+  'publish_draft',
+  'render_fragment',
+  'render_preview',
+  'review_article',
+  'save_article',
+  'save_component',
+  'save_theme',
+  'tweak_theme',
+  'upload_video',
+  'validate_article',
+]
+const MODES = [
+  { label: '未设置（默认 lean）', value: undefined, expect: 'lean' },
+  { label: 'lean', value: 'lean', expect: 'lean' },
+  { label: 'slim（等价别名）', value: 'slim', expect: 'lean' },
+  { label: 'full', value: 'full', expect: 'full' },
+]
+const posterPath = join(repoRoot, 'examples/poster-layout.md')
+const results = new Map()
+
+for (const mode of MODES) {
+  const modeEnv = { ...env }
+  if (mode.value !== undefined) modeEnv.STYLEWX_MCP_TOOLSET = mode.value
+  try {
+    const out = execFileSync(process.execPath, [probeFile, posterPath], {
+      env: modeEnv,
+      cwd: pkgRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+    // server 会往 stderr 打日志，stdout 最后一行是探针 JSON
+    const line = out.trim().split('\n').filter((l) => l.startsWith('{')).pop()
+    if (!line) throw new Error('探针未输出 JSON：' + out.slice(0, 200))
+    const result = JSON.parse(line)
+    results.set(mode.value ?? 'unset', result)
+    const names = result.tools.map((tool) => tool.name).sort()
+    const expected = mode.expect === 'lean' ? LEAN_TOOLS : FULL_TOOLS
+    JSON.stringify(names) === JSON.stringify(expected)
+      ? pass(`${mode.label}：工具清单 ${names.length} 个正确，关键调用与隐藏工具检查通过`)
+      : fail(`${mode.label}：工具清单不符，期望 ${expected.length} 个，实际 ${names.length} 个（${names.join(', ')}）`)
+
+    // 0.4.0 漏掉的那条断言：每个模式都读真实握手返回值
+    if (result.info?.name === 'stylewx' && result.info?.version === expectedVersion) {
+      pass(`${mode.label}：serverInfo = ${result.info.name}@${result.info.version}`)
+    } else {
+      fail(`${mode.label}：serverInfo 异常 ${JSON.stringify(result.info)}，期望 stylewx@${expectedVersion}`)
+    }
+    if (result.info?.version === 'dev') {
+      fail('serverInfo.version 回退成了 "dev"，说明产物里读不到 package.json')
+    }
+  } catch (error) {
+    fail(`${mode.label} 起产物进程失败：${error.stderr?.toString().slice(0, 600) ?? error.message}`)
+  }
 }
 
-if (result) {
-  note(`serverInfo = ${JSON.stringify(result.info)}`);
-
-  // 这就是 0.4.0 漏掉的那条断言
-  if (result.info?.name === 'stylewx') pass('serverInfo.name = stylewx')
-  else fail(`serverInfo.name 应为 stylewx，实际 ${result.info?.name}`)
-
-  if (result.info?.version === expectedVersion) {
-    pass(`serverInfo.version 与 package.json 一致（${expectedVersion}）`);
-  } else {
-    fail(`serverInfo.version = ${result.info?.version} ≠ package.json 的 ${expectedVersion}`);
-  }
-  if (result.info?.version === 'dev') {
-    fail('serverInfo.version 回退成了 "dev"，说明产物里读不到 package.json');
-  }
-
-  // 工具能列出来（不锁总数：工具会随版本增加，锁总数只会让闸门变噪音）
-  // brand_doctor 单独列进来：它是闸门类工具，产物里少了它，「品牌一致性可检查」这个承诺就没了
-  // （而且它是 CLI `stylewx brand doctor` 的同一实现，缺了 CLI 也会断）。
-  const REQUIRED = ['list_themes', 'analyze_article', 'render_preview', 'validate_article', 'publish_draft', 'brand_doctor', 'brand_apply']
-  const missing = REQUIRED.filter((n) => !result.tools?.includes(n))
-  missing.length === 0
-    ? pass(`核心工具齐全（共 ${result.tools.length} 个）`)
-    : fail(`缺少核心工具：${missing.join(', ')}`)
+const leanResults = ['unset', 'lean', 'slim'].map((key) => results.get(key)).filter(Boolean)
+if (
+  leanResults.length === 3 &&
+  leanResults.every((item) => JSON.stringify(item.tools) === JSON.stringify(leanResults[0].tools))
+) {
+  pass('未设置 / lean / slim 的 listTools 定义逐项一致（等价别名）')
+} else {
+  fail('未设置 / lean / slim 的 listTools 定义不一致')
 }
+const fullResult = results.get('full')
+if (fullResult && JSON.stringify(fullResult.tools) !== JSON.stringify(leanResults[0]?.tools)) {
+  pass('full 与 lean 工具定义不同（完整 28 工具）')
+} else if (fullResult) {
+  fail('full 的 listTools 定义与 lean 相同，完整工具集未生效')
+}
+
+/* ── 4a. HTTP 真跑：同一工具集契约 ───────────────────────────────────── */
+console.log('\n真跑 Streamable HTTP server（真实进程 + 真实 Client）')
+const httpProbeFile = join(pkgRoot, 'verify-http-probe.mjs')
+copyFileSync(new URL('./artifact-http-probe.mjs', import.meta.url), httpProbeFile)
+const httpResults = new Map()
+for (const mode of MODES) {
+  const modeEnv = { ...env }
+  if (mode.value !== undefined) modeEnv.STYLEWX_MCP_TOOLSET = mode.value
+  try {
+    const out = execFileSync(process.execPath, [httpProbeFile], {
+      env: modeEnv,
+      cwd: pkgRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+    const line = out.trim().split('\n').filter((l) => l.startsWith('{')).pop()
+    if (!line) throw new Error('HTTP 探针未输出 JSON：' + out.slice(0, 200))
+    const result = JSON.parse(line)
+    httpResults.set(mode.value ?? 'unset', result)
+    const expected = mode.expect === 'lean' ? LEAN_TOOLS : FULL_TOOLS
+    JSON.stringify(result.tools) === JSON.stringify(expected)
+      ? pass(`${mode.label}（HTTP）：工具清单 ${result.tools.length} 个正确，关键调用与隐藏工具检查通过`)
+      : fail(`${mode.label}（HTTP）：工具清单不符，实际 ${result.tools.length} 个（${result.tools.join(', ')}）`)
+    const stdio = results.get(mode.value ?? 'unset')
+    if (stdio && JSON.stringify(stdio.tools.map((tool) => tool.name).sort()) === JSON.stringify(result.tools)) {
+      pass(`${mode.label}（HTTP）：与 stdio 工具清单一致`)
+    } else if (stdio) {
+      fail(`${mode.label}（HTTP）：与 stdio 工具清单不一致`)
+    }
+  } catch (error) {
+    fail(`${mode.label}（HTTP）起产物进程失败：${error.stderr?.toString().slice(0, 600) ?? error.message}`)
+  }
+}
+
+/* ── 4b. 非法工具集值：所有入口启动即失败 ─────────────────────────────── */
+console.log('\n非法 STYLEWX_MCP_TOOLSET 启动检查')
+const bogusEnv = { ...env, STYLEWX_MCP_TOOLSET: 'tiny' }
+for (const [label, args] of [
+  ['stdio', ['dist/index.js', '--transport', 'stdio']],
+  ['http', ['dist/index.js', '--transport', 'http', '--port', '0']],
+]) {
+  try {
+    const out = execFileSync(process.execPath, args, {
+      cwd: pkgRoot,
+      env: bogusEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      timeout: 15_000,
+    })
+    fail(`${label} 非法值未失败：${out.slice(0, 200)}`)
+  } catch (error) {
+    const stderr = String(error.stderr ?? '')
+    if (error.status !== 0 && stderr.includes('STYLEWX_MCP_TOOLSET')) {
+      pass(`${label} 非法值启动立即退出（code ${error.status}）`)
+    } else {
+      fail(`${label} 非法值失败输出不符：code=${error.status} stderr=${stderr.slice(0, 300)}`)
+    }
+  }
+}
+
+if (results.size) note(`已核验模式（stdio + HTTP）：${MODES.map((mode) => mode.label).join(' / ')}`)
 
 /* ── 5. 编辑器自包含 ─────────────────────────────────────────────────── */
 console.log('\n编辑器产物')

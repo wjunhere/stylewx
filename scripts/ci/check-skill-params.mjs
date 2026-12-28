@@ -130,7 +130,7 @@ export function checkDocs(docs, catalog) {
         }
 
         const hint =
-          '合法组件见 list_components；若这是你的**自定义组件**，检查它是否已 save_component 到本地组件库。'
+          '合法组件见 list_components；若这是你的**自定义组件**，默认 lean 下应通过 brand_save.components 归档，full 模式可用 save_component 存到本地组件库。'
         const message = `组件「${d.name}」不在内置目录里（也不是旧语法别名）。${hint}`
         // 带 `{...}` = 真在用它 → 错；裸提及 = 可能只是在讲品牌/自定义组件 → 只提醒
         const bucket = d.braced ? errors : warnings

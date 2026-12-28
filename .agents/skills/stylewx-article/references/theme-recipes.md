@@ -1,7 +1,7 @@
 # 主题微调配方
 
 `tweak_theme` 的 `tokens` 是确定性的，秒级返回，不烧 LLM。
-下面每个配方都可以直接贴进 `tweak_theme{theme, tokens}`，或先用 `generate_theme` 生成骨架再套。
+下面每个配方都可以直接贴进 `tweak_theme{theme, tokens}`；需要 LLM 生成骨架时用 full 模式的 `generate_theme` 再套。
 
 ## 科技极简
 
