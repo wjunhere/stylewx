@@ -25,7 +25,7 @@ export interface PublishParams {
   contentSourceUrl?: string
   needOpenComment?: boolean
   onlyFansCanComment?: boolean
-  /** 发布时是否把外链图自动搬运到微信素材库。默认 true；false 则保留外链 URL。 */
+  /** 默认自动搬运。关闭时若有需上传的图片则终止发布。 */
   relocate?: boolean
   /** 无封面图时，自动生成封面用的主题色（top=深色端，bottom=浅色端）。 */
   coverPalette?: { top?: string; bottom?: string }
@@ -43,6 +43,8 @@ export interface PublishResult {
   /** 搬运失败的图片。 */
   failedImages: { src: string; reason: string }[]
 }
+
+export class DraftImageError extends Error {}
 
 /** 由封面图/正文首图解析出 thumb_media_id。 */
 async function resolveThumbMediaId(
@@ -165,10 +167,15 @@ export async function publishDraft(
     throw new Error('缺少文章正文 content（渲染后的 HTML）。请先调用 render_preview 或渲染步骤。')
   }
 
-  const relocated =
-    params.relocate === false
-      ? { html: params.content, uploaded: [], failed: [] }
-      : await relocateExternalImages(params.content, client, { resolveLocal: params.resolveLocal })
+  const relocated = await relocateExternalImages(params.content, client, {
+    resolveLocal: params.resolveLocal,
+    checkOnly: params.relocate === false,
+  })
+  const first = relocated.failed[0]
+  if (first) {
+    const source = first.src.split(/[?#]/)[0]?.slice(0, 160)
+    throw new DraftImageError(`正文图片处理失败（${relocated.failed.length} 处），未建稿。${source}：${first.reason}`)
+  }
   const coverMediaId = await resolveThumbMediaId(client, params, relocated.uploaded)
 
   const article: DraftArticle = {

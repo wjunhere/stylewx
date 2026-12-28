@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { validateHtml } from '@stylewx/validator'
 import type { ValidationReport } from '@stylewx/validator'
-import { publishDraft as publisherPublishDraft } from '@stylewx/publisher'
+import { DraftImageError, publishDraft as publisherPublishDraft } from '@stylewx/publisher'
 import type { PublishParams, PublishResult } from '@stylewx/publisher'
 import type { WeChatClient } from '@stylewx/publisher'
 import { asServiceError, serviceError } from './errors.js'
@@ -50,6 +50,9 @@ export async function publishDraft(
     const content = await prepareDraftContent(params)
     return await publisherPublishDraft(wechat, { ...params, content })
   } catch (error) {
+    if (error instanceof DraftImageError) {
+      return serviceError('draft_image_failed', error.message, '请检查正文图片和图床设置后重试。')
+    }
     return asServiceError(error, 'publish_failed')
   }
 }

@@ -89,6 +89,9 @@ function statusForError(code: string): number {
       return 503
     case 'invalid_theme':
     case 'invalid_input':
+    case 'validation_failed':
+    case 'component_error':
+    case 'draft_image_failed':
     case 'invalid_bundle':
     case 'invalid_asset':
     case 'bundle_not_found':
