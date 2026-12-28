@@ -29,14 +29,19 @@
     "check:artifact": "node scripts/ci/verify-artifact.mjs",
     "check:skill-params": "node scripts/ci/check-skill-params.mjs",
     "check:brands": "node scripts/brand/check-brands.mjs",
-    "check:brands:fix": "node scripts/brand/check-brands.mjs --fix"
+    "check:brands:fix": "node scripts/brand/check-brands.mjs --fix",
+    "compat:cases": "node scripts/compat/cases/generate.mjs",
+    "compat:cases:test": "node --test scripts/compat/cases/generate.test.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
+    "@stylewx/components": "workspace:*",
+    "@stylewx/core": "workspace:*",
     "@stylewx/preview": "workspace:*",
     "@stylewx/publisher": "workspace:*",
     "@stylewx/service": "workspace:*",
     "@stylewx/theme": "workspace:*",
+    "@stylewx/validator": "workspace:*",
     "@types/node": "^22.10.5",
     "@vitest/coverage-v8": "^3.0.5",
     "playwright": "1.62.1",

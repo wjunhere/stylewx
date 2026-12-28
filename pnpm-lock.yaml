@@ -11,6 +11,12 @@ importers:
       '@changesets/cli':
         specifier: ^3.0.3
         version: 3.0.3
+      '@stylewx/components':
+        specifier: workspace:*
+        version: link:packages/components
+      '@stylewx/core':
+        specifier: workspace:*
+        version: link:packages/core
       '@stylewx/preview':
         specifier: workspace:*
         version: link:packages/preview
@@ -23,6 +29,9 @@ importers:
       '@stylewx/theme':
         specifier: workspace:*
         version: link:packages/theme
+      '@stylewx/validator':
+        specifier: workspace:*
+        version: link:packages/validator
       '@types/node':
         specifier: ^22.10.5
         version: 22.20.1
