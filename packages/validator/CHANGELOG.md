@@ -1,5 +1,12 @@
 # @stylewx/validator
 
+## 0.9.0
+
+### Patch Changes
+
+- Updated dependencies [beb13fb]
+  - @stylewx/theme@0.9.0
+
 ## 0.8.4
 
 ### Patch Changes

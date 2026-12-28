@@ -1,5 +1,32 @@
 # @stylewx/mcp-server
 
+## 0.9.0
+
+### Minor Changes
+
+- feb714c: MCP 默认工具集改为 lean 精简模式：`STYLEWX_MCP_TOOLSET` 未设置、`lean` 或旧别名 `slim` 均只暴露排版主流程的 14 个工具，`slim` 与 `lean` 完全等价；显式 `full` 仍提供完整 28 个工具，非法值在 stdio 与 HTTP 入口启动时立即报错。保留工具的参数 schema 校验、发布前检查与防误用描述不变，lean 工具定义不再引用隐藏工具；依赖 `generate_theme`、`analyze_article`、`brand_learn`、`brand_doctor`、`save_component` 等完整工具的既有配置请显式设置 `STYLEWX_MCP_TOOLSET=full`（迁移指引、校验说明与实测 token 见 `apps/mcp-server/TOOLSET.md`）。
+
+### Patch Changes
+
+- 17f093c: 编辑器、MCP 和 REST 发布前统一检查正文，跳过预览截图。组件报错、校验失败或图片无法搬运时停止建稿。关闭自动搬运时，需上传的图片也会阻止建稿。编辑器忽略过期预览结果。
+- 01b224a: 收紧入口与 service 边界：编辑器端点的渲染、HTML 导入、上传图片处理、文章读取、封面生成与品牌包字节导入导出下沉到 service；生成主题保存与发布本地图片解析由 service 统一提供，编辑器和 REST 不再各写一份规则。
+- 86b9bec: MCP 新增精简工具集：只暴露排版主流程的 14 个工具，覆盖品牌、主题/组件、渲染、评审与交接/发布主流程；保留原有参数校验、发布前检查与防误用描述，未暴露工具调用返回 `Tool ... not found` 而不会隐式回退。说明见 `apps/mcp-server/TOOLSET.md`。
+- Updated dependencies [ae54e7c]
+- Updated dependencies [17f093c]
+- Updated dependencies [beb13fb]
+- Updated dependencies [beb13fb]
+- Updated dependencies [6dce419]
+- Updated dependencies [0f5b3ec]
+- Updated dependencies [01b224a]
+- Updated dependencies [d1a9242]
+  - @stylewx/components@0.9.0
+  - @stylewx/service@0.9.0
+  - @stylewx/publisher@0.9.0
+  - @stylewx/theme@0.9.0
+  - @stylewx/core@0.9.0
+  - @stylewx/preview@0.9.0
+  - @stylewx/validator@0.9.0
+
 ## 0.8.4
 
 ### Patch Changes
