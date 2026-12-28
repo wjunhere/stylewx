@@ -6,21 +6,49 @@ import type { PublishParams, PublishResult } from '@stylewx/publisher'
 import type { WeChatClient } from '@stylewx/publisher'
 import { asServiceError, serviceError } from './errors.js'
 import type { ServiceError } from './errors.js'
+import { renderPreview } from './render.js'
+import { resolveTheme } from './themes.js'
 
 export function validateArticle(html: string): { report: ValidationReport } {
   return { report: validateHtml(html) }
 }
 
-/**
- * 发布草稿（包装 publisher）。微信客户端由调用方注入。
- * 任何异常都会被包装为统一错误格式。
- */
+interface DraftSource {
+  content?: string
+  markdown?: string
+  theme?: unknown
+}
+
+/** 三个入口共用。直接提交 HTML 时也必须通过校验，Markdown 复用渲染报告。 */
+export async function prepareDraftContent({ content, markdown, theme }: DraftSource): Promise<string> {
+  let report: ValidationReport
+  if (content?.trim()) {
+    report = validateHtml(content)
+  } else {
+    if (!markdown?.trim()) throw serviceError('missing_content', '缺少正文。', '请提供 Markdown 或 HTML。')
+    if (!theme) throw serviceError('invalid_theme', '缺少主题。', '使用 Markdown 发布时请提供 theme。')
+    const preview = await renderPreview(markdown, resolveTheme(theme), { includeScreenshot: false })
+    const fatal = preview.diagnostics?.find((item) => item.level === 'error')
+    if (fatal) {
+      throw serviceError('component_error', `组件 ${fatal.component} 无法发布：${fatal.message}`, '请先修正组件并重新预览。')
+    }
+    content = preview.html
+    report = preview.validation
+  }
+  if (!report.pass) {
+    const issue = report.issues.find((item) => item.severity === 'error')
+    throw serviceError('validation_failed', `正文校验未通过：${issue?.message ?? '请检查正文'}`, issue?.suggestion || '请修正正文后重新预览。')
+  }
+  return content
+}
+
 export async function publishDraft(
   wechat: WeChatClient,
-  params: PublishParams,
+  params: Omit<PublishParams, 'content'> & DraftSource,
 ): Promise<PublishResult | ServiceError> {
   try {
-    return await publisherPublishDraft(wechat, params)
+    const content = await prepareDraftContent(params)
+    return await publisherPublishDraft(wechat, { ...params, content })
   } catch (error) {
     return asServiceError(error, 'publish_failed')
   }

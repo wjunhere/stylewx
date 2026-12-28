@@ -243,18 +243,10 @@ export function createApp(deps: ApiDeps = {}): Hono {
       return respondError(c, serviceError('invalid_input', '请求体不符合要求。', `请检查字段：${body.error.issues.map((i) => i.path.join('.')).join('、')}`))
     }
     try {
-      let content: string
-      if (body.data.html) {
-        content = body.data.html
-      } else if (body.data.markdown) {
-        if (!body.data.theme) throw serviceError('invalid_theme', '缺少 theme。', '使用 markdown 发布时需提供 theme，或改用 html。')
-        const preview = await renderPreview(body.data.markdown, resolveTheme(body.data.theme))
-        content = preview.html
-      } else {
-        throw serviceError('missing_content', '缺少正文。', '请提供 markdown 或 html 至少其一。')
-      }
       const result = await publishDraft(deps.wechat, {
-        content,
+        content: body.data.html,
+        markdown: body.data.markdown,
+        theme: body.data.theme,
         title: body.data.title,
         author: body.data.author,
         digest: body.data.digest,

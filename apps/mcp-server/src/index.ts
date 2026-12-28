@@ -19,6 +19,7 @@ import {
   listThemes,
   listSavedThemes,
   renderPreview,
+  publishDraft,
   generateTheme,
   saveTheme,
   exportTheme,
@@ -49,7 +50,7 @@ import {
   validateBundle,
 } from '@stylewx/service'
 import { renderCoverPng, prepareImage } from '@stylewx/preview'
-import { loadConfigFromEnv, WeChatClient, publishDraft as publisherPublishDraft } from '@stylewx/publisher'
+import { loadConfigFromEnv, WeChatClient } from '@stylewx/publisher'
 import { htmlToMarkdown, buildPalette } from '@stylewx/components'
 import type { ToolDeps } from './tools.js'
 
@@ -461,14 +462,14 @@ async function handleEditorApi(
       if (!title) return sendErr(res, { code: 'missing_title', message: '缺少标题。', hint: '请提供 title。' })
       // 主题现在收完整对象（排版设置面板会改 token），不再退化到预置名
       const theme = resolveTheme(b.theme ?? 'magazine')
-      const { html } = await renderPreview(markdown, theme)
       // 封面：优先本地上传的原始字节（base64），否则用 URL
       const coverData =
         typeof b.coverData === 'string' && b.coverData
           ? { bytes: new Uint8Array(Buffer.from(b.coverData, 'base64')), mimeType: typeof b.coverMime === 'string' ? b.coverMime : 'image/jpeg' }
           : undefined
-      const result = await publisherPublishDraft(deps.wechat, {
-        content: html,
+      const result = await publishDraft(deps.wechat, {
+        markdown,
+        theme,
         title,
         coverImage: typeof b.coverImage === 'string' ? b.coverImage : undefined,
         coverData,
@@ -484,6 +485,7 @@ async function handleEditorApi(
         // 相对路径以 `brand` 为基准（编辑器应用品牌时会带上，见 editor.html 的 activeBrand）。
         resolveLocal: (src: string) => resolveLocalImage(src, typeof b.brand === 'string' && b.brand ? { brand: b.brand } : undefined),
       })
+      if ('error' in result) return sendErr(res, result.error)
       return sendJson(res, { media_id: result.media_id, uploadedImages: result.uploadedImages, coverMediaId: result.coverMediaId })
     }
 
