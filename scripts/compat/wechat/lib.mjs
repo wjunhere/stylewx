@@ -901,7 +901,7 @@ function compareMetadata(originalHtml, readback, options, caseDef) {
           readback: redactDraftId(readDraftId),
         })
       }
-    } else if (readback.meta?.matchedBy === 'filename') {
+    } else if (readback.meta?.matchedBy === 'filename' || readback.meta?.matchedBy === 'draft-id-filename') {
       draftIdMatch = 'matched-by-filename'
     } else {
       draftIdMatch = 'unverified'
@@ -1236,6 +1236,13 @@ export function loadReadbackMap(mapPath, { baseDir = null } = {}) {
   return { path: abs, byKey, baseDir: mapDir }
 }
 
+function filenameMatchesDraftId(filePath, draftId) {
+  if (!draftId) return false
+  const base = basename(filePath)
+  const stem = base.slice(0, base.length - extname(base).length)
+  return stem === draftId || stem === `${draftId}.readback`
+}
+
 function resolveReadbackCandidate(filePath, { baseDir, expectedDraftId, explicitDraftId }) {
   assertLocalReadbackPath(filePath)
   const abs = resolve(filePath)
@@ -1269,7 +1276,13 @@ export function resolveReadbackForCase(caseDef, options, caches) {
     const abs = resolve(options.readback)
     assertLocalReadbackPath(abs)
     if (!existsSync(abs)) throw new Error(`读回文件不存在：${redactDisplayPath(abs, baseDir)}`)
-    return { path: abs, matchedBy: 'single-file', declaredDraftId: null }
+    const draftId = options.draftId ?? caseDef.draftId ?? null
+    const filenameMatched = Boolean(draftId && filenameMatchesDraftId(abs, draftId))
+    return {
+      path: abs,
+      matchedBy: filenameMatched ? 'draft-id-filename' : 'single-file',
+      declaredDraftId: filenameMatched ? draftId : null,
+    }
   }
   // 3) 目录约定：<case-id>.{html,json} → <draft-id>.{html,json}（共享快照）
   if (options.readbackDir) {
@@ -1375,7 +1388,6 @@ export function evaluateCase(caseDef, options, caches = {}) {
     if (caches.readbacks?.has(cacheKey)) readback = caches.readbacks.get(cacheKey)
     else {
       readback = loadReadbackFile(spec.path, { expectedKey: caseDef.id, baseDir: options.layerDir ?? options.dir })
-      if (spec.declaredDraftId && !readback.meta.draftId) readback.meta.draftId = spec.declaredDraftId
       const matchedBy = spec.matchedBy ?? readback.matchedBy ?? 'explicit-file'
       readback.matchedBy = matchedBy
       readback.meta.matchedBy = matchedBy
@@ -1504,7 +1516,7 @@ export function runVerification(options) {
     version: VERSION,
     layer: LAYER,
     generatedAt: new Date().toISOString(),
-    manifest: redactDisplayPath(manifest.absPath, dir),
+    manifest: redactDisplayPath(manifest.absPath, layerDir),
     readbackInputs: {
       mode: options.readbackMap ? 'map' : options.readbackDir ? 'dir' : options.readback ? 'single-file' : 'none',
       draftId: redactDraftId(options.draftId ?? null),

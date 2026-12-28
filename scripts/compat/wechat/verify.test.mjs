@@ -298,6 +298,24 @@ test('readback-map / readback-dir 约定与共享草稿快照', () => {
   }
 })
 
+test('单文件 HTML 读回按明确草稿 ID 命名 → 元数据匹配通过且脱敏', () => {
+  const dir = tempDir()
+  try {
+    const draftId = 'DRAFT_HTML_1234567890_ABC'
+    const html = realHtml('card')
+    writeManifest(dir, [writeCase(dir, { id: 'card-single-html', component: 'card', html })])
+    const readbackFile = join(dir, `${draftId}.html`)
+    writeFileSync(readbackFile, html, 'utf8')
+    const result = runVerification({ dir, readback: readbackFile, draftId })
+    assert.equal(result.summary.pass, 1)
+    const metadata = result.report.cases[0].checks.find((c) => c.name === 'metadata')
+    assert.equal(metadata.detail.draftIdMatch, 'matched-by-filename')
+    assert.ok(!result.json.includes(draftId))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('manifest 校验：版本、路径越界、静态状态非法都拒绝', () => {
   const dir = tempDir()
   try {
