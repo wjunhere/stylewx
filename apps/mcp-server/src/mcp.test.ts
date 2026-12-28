@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client'
@@ -389,6 +389,32 @@ describe('stylewx MCP Server (in-memory)', () => {
     expect(data.theme.name).toBe('business')
   })
 
+  it('generate_theme 把 save 交给 service 落盘并保留旧返回字段', { timeout: 30000 }, async () => {
+    const root = mkdtempSync(join(tmpdir(), 'stylewx-gen-theme-'))
+    const themesFile = join(root, 'themes.json')
+    const prevThemesPath = process.env.STYLEWX_THEMES_PATH
+    process.env.STYLEWX_THEMES_PATH = themesFile
+    try {
+      const theme = getPresetTheme('business')!
+      const { client } = await startClient({ llm: fakeLlm([theme, theme]) })
+      const unsaved = parseText((await client.callTool({ name: 'generate_theme', arguments: { prompt: '商务风' } })) as never)
+      expect(unsaved.saved).toBe(false)
+      expect(unsaved.savedLocation).toBeUndefined()
+      expect(existsSync(themesFile)).toBe(false)
+
+      const saved = parseText((await client.callTool({ name: 'generate_theme', arguments: { prompt: '商务风', save: true } })) as never)
+      expect(saved.saved).toBe(true)
+      expect(saved.savedLocation).toBe('~/.stylewx/themes.json')
+      expect(existsSync(themesFile)).toBe(true)
+      const listed = parseText((await client.callTool({ name: 'list_saved_themes', arguments: {} })) as never)
+      expect(listed.themes.map((t: { name: string }) => t.name)).toContain('business')
+    } finally {
+      if (prevThemesPath === undefined) delete process.env.STYLEWX_THEMES_PATH
+      else process.env.STYLEWX_THEMES_PATH = prevThemesPath
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('publish_draft 缺微信凭据时返回清晰错误', async () => {
     const { client } = await startClient()
     const res = await client.callTool({
@@ -419,6 +445,53 @@ describe('stylewx MCP Server (in-memory)', () => {
     })
     const data = parseText(res as never)
     expect(data.media_id).toBe('draft_mcp')
+  })
+
+  it('publish_draft 把 brand 交给 service 解析品牌包内相对封面', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'stylewx-publish-brand-'))
+    const prevBrandsPath = process.env.STYLEWX_BRANDS_PATH
+    process.env.STYLEWX_BRANDS_PATH = join(root, 'brands')
+    const coverDir = join(root, 'brands', 'tide-notes', 'assets')
+    mkdirSync(coverDir, { recursive: true })
+    writeFileSync(
+      join(coverDir, 'cover.png'),
+      Buffer.from(
+        '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489' +
+          '0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+        'hex',
+      ),
+    )
+    const requested: string[] = []
+    const fetchMock = async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
+      const url = String(input)
+      requested.push(url)
+      if (url.includes('/cgi-bin/token')) return Response.json({ access_token: 't', expires_in: 7200 })
+      if (url.includes('/cgi-bin/material/add_material')) return Response.json({ media_id: 'thumb_m', url: 'https://mmbiz.qpic.cn/u' })
+      if (url.includes('/cgi-bin/draft/add')) return Response.json({ media_id: 'draft_brand' }, { status: 200 })
+      return Response.json({})
+    }
+    const wechat = new WeChatClient({ appId: 'a', appSecret: 's', baseUrl: 'https://api.weixin.qq.com', fetchImpl: fetchMock as never })
+    try {
+      const { client } = await startClient({ wechat })
+      const res = await client.callTool({
+        name: 'publish_draft',
+        arguments: {
+          title: '品牌封面',
+          html: '<section><p>正文</p></section>',
+          coverImage: 'assets/cover.png',
+          brand: 'tide-notes',
+        },
+      })
+      const data = parseText(res as never)
+      expect(data.media_id).toBe('draft_brand')
+      expect(data.coverMediaId).toBe('thumb_m')
+      expect(requested.some((u) => u.includes('assets/cover.png'))).toBe(false)
+      expect(requested.some((u) => u.includes('/cgi-bin/material/add_material'))).toBe(true)
+    } finally {
+      if (prevBrandsPath === undefined) delete process.env.STYLEWX_BRANDS_PATH
+      else process.env.STYLEWX_BRANDS_PATH = prevBrandsPath
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('tweak_theme 做确定性微调并回传改动字段', async () => {

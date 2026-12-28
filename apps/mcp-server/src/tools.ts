@@ -38,7 +38,6 @@ import {
   packBrand,
   installBrand,
   validateBundle,
-  resolveLocalImage,
   reviewArticle,
   uploadVideo,
 } from '@stylewx/service'
@@ -343,14 +342,10 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
           )
         }
         const result = await generateTheme(
-          { prompt: args.prompt, article: args.article, baseTheme: args.baseTheme },
+          { prompt: args.prompt, article: args.article, baseTheme: args.baseTheme, save: args.save },
           deps.llm,
         )
-        let saved = false
-        if (args.save && result.theme) {
-          saveTheme(result.theme)
-          saved = true
-        }
+        const saved = result.saved === true
         const payload = {
           theme: result.theme,
           fallback: result.fallback,
@@ -513,10 +508,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
           coverImage: args.coverImage,
           contentSourceUrl: args.contentSourceUrl,
           needOpenComment: args.needOpenComment,
-          // 非 http(s) 的图片引用（编辑器资产库 / 品牌包内相对路径 / 本地文件）解析成字节。
-          // 封面也用这个钩子：品牌包的 coverImage 是 `assets/cover.png`，
-          // 不解析就会被拿去 HTTP 请求。相对路径以 `brand` 为基准。
-          resolveLocal: (src) => resolveLocalImage(src, args.brand ? { brand: args.brand } : undefined),
+          brand: args.brand,
         })
         if ('error' in result) return errorResultFrom(result)
         return textResult(result)
