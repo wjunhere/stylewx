@@ -88,6 +88,36 @@ describe('markdownToHtml', () => {
     expect(html).not.toContain('<h2>')
     expect(html).toContain('##not-a-heading')
   })
+
+  it('GFM 任务列表不生成 input，保留勾选态、未勾选态、文字与嵌套', () => {
+    const html = markdownToHtml(
+      [
+        '- [x] 已完成 **加粗**',
+        '- [ ] 未完成',
+        '  - [x] 嵌套完成',
+        '  - 嵌套普通项',
+        '- 普通项',
+      ].join('\n'),
+    )
+    expect(html).not.toContain('<input')
+    expect(html.match(/data-swx-task="checked"/g)).toHaveLength(2)
+    expect(html.match(/data-swx-task="unchecked"/g)).toHaveLength(1)
+    expect(html).toContain('✓')
+    expect(html).toContain('已完成')
+    expect(html).toContain('未完成')
+    expect(html).toContain('<strong>加粗</strong>')
+    // 外层任务列表 + 嵌套列表都保留，嵌套普通项不混入任务标记
+    expect(html.match(/<ul/g)).toHaveLength(2)
+    expect(html).toContain('嵌套普通项')
+    expect(html).toContain('普通项')
+  })
+
+  it('普通列表不出现任务标记，也不生成 input', () => {
+    const html = markdownToHtml('- 普通项\n- 另一项')
+    expect(html).not.toContain('data-swx-task')
+    expect(html).not.toContain('<input')
+    expect(html).toContain('<li>普通项</li>')
+  })
 })
 
 describe('decorations（伪元素装饰的真实元素等价物）', () => {
@@ -202,6 +232,28 @@ describe('renderMarkdownToHtml', () => {
   it('token 引用在最终输出中已被解析（无残留 {{ }}）', () => {
     const { html } = renderMarkdownToHtml(sampleMarkdown, theme)
     expect(html).not.toContain('{{')
+  })
+
+  it('任务列表走生产渲染并通过 validator（不出现禁用 input）', () => {
+    const { html } = renderMarkdownToHtml('- [x] 已勾选\n- [ ] 未勾选\n  - [x] 嵌套已勾选', theme)
+    expect(html).not.toContain('<input')
+    expect(html).toContain('data-swx-task="checked"')
+    expect(html).toContain('data-swx-task="unchecked"')
+    expect(validateHtml(html).issues.filter((issue) => issue.severity === 'error')).toEqual([])
+  })
+
+  it('未声明 wordBreak 的主题默认给根节点断行兜底，长英文不撑宽且不靠 overflow 裁切', () => {
+    const longToken = 'A'.repeat(240)
+    const { html } = renderMarkdownToHtml(`正文 ${longToken}`, theme)
+    const style = /^<section style="([^"]*)"/.exec(html)?.[1] ?? ''
+    expect(style).toContain('word-break: break-word')
+    expect(style).not.toContain('overflow')
+    expect(validateHtml(html).issues.filter((issue) => issue.severity === 'error')).toEqual([])
+
+    // 代码块保留自身横向滚动，不被根节点断行策略改写为裁切
+    const codeHtml = renderMarkdownToHtml(`\`\`\`ts\nconst x = '${longToken}'\n\`\`\``, theme).html
+    expect(codeHtml).toContain('<pre')
+    expect(codeHtml).toMatch(/<pre[^>]*overflow-x: auto/)
   })
 
   it('根节点 font-family 不含引号，不会被微信 style 解析器搞崩（回归）', () => {

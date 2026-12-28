@@ -182,6 +182,17 @@ describe('compileThemeToCss', () => {
     expect(base).toContain('color: #1f2329')
     expect(base).toContain('line-height: 1.75')
   })
+
+  it('root base style 默认带 word-break 兜底，主题显式声明时优先', () => {
+    expect(compileRootBaseStyle(validTheme)).toContain('word-break: break-word')
+    const override: Theme = {
+      ...validTheme,
+      tokens: { ...validTheme.tokens, wordBreak: 'break-all' },
+    }
+    const base = compileRootBaseStyle(override)
+    expect(base).toContain('word-break: break-all')
+    expect(base).not.toContain('word-break: break-word')
+  })
 })
 
 describe('token 系统', () => {
