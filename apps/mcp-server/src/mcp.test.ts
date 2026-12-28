@@ -389,25 +389,49 @@ describe('stylewx MCP Server (in-memory)', () => {
     expect(data.theme.name).toBe('business')
   })
 
-  it('generate_theme 把 save 交给 service 落盘并保留旧返回字段', { timeout: 30000 }, async () => {
-    const root = mkdtempSync(join(tmpdir(), 'stylewx-gen-theme-'))
+  it('MCP 无凭据错误路径：generate_theme / publish_draft 不落盘', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'stylewx-no-creds-'))
     const themesFile = join(root, 'themes.json')
     const prevThemesPath = process.env.STYLEWX_THEMES_PATH
     process.env.STYLEWX_THEMES_PATH = themesFile
     try {
-      const theme = getPresetTheme('business')!
-      const { client } = await startClient({ llm: fakeLlm([theme, theme]) })
-      const unsaved = parseText((await client.callTool({ name: 'generate_theme', arguments: { prompt: '商务风' } })) as never)
-      expect(unsaved.saved).toBe(false)
-      expect(unsaved.savedLocation).toBeUndefined()
+      const { client } = await startClient()
+      const generated = await client.callTool({ name: 'generate_theme', arguments: { prompt: '科技风', save: true } })
+      expect((generated as { isError?: boolean }).isError).toBe(true)
+      expect(parseText(generated as never).error.code).toBe('missing_llm_config')
       expect(existsSync(themesFile)).toBe(false)
 
-      const saved = parseText((await client.callTool({ name: 'generate_theme', arguments: { prompt: '商务风', save: true } })) as never)
-      expect(saved.saved).toBe(true)
-      expect(saved.savedLocation).toBe('~/.stylewx/themes.json')
+      const published = await client.callTool({
+        name: 'publish_draft',
+        arguments: { title: '标题', html: '<section><p>正文</p></section>', brand: 'tide-notes' },
+      })
+      expect((published as { isError?: boolean }).isError).toBe(true)
+      expect(parseText(published as never).error.code).toBe('missing_wechat_credential')
+    } finally {
+      if (prevThemesPath === undefined) delete process.env.STYLEWX_THEMES_PATH
+      else process.env.STYLEWX_THEMES_PATH = prevThemesPath
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('save_theme 临时主题库真实落盘并可按名读回', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'stylewx-save-theme-'))
+    const themesFile = join(root, 'themes.json')
+    const prevThemesPath = process.env.STYLEWX_THEMES_PATH
+    process.env.STYLEWX_THEMES_PATH = themesFile
+    try {
+      const { client } = await startClient()
+      const theme = getPresetTheme('business')!
+      const saved = parseText((await client.callTool({
+        name: 'save_theme',
+        arguments: { theme, name: 'wiring-saved' },
+      })) as never)
+      expect(saved.theme.name).toBe('wiring-saved')
       expect(existsSync(themesFile)).toBe(true)
+      const onDisk = JSON.parse(readFileSync(themesFile, 'utf8')) as { themes: Array<{ name: string }> }
+      expect(onDisk.themes.map((t) => t.name)).toContain('wiring-saved')
       const listed = parseText((await client.callTool({ name: 'list_saved_themes', arguments: {} })) as never)
-      expect(listed.themes.map((t: { name: string }) => t.name)).toContain('business')
+      expect(listed.themes.map((t: { name: string }) => t.name)).toContain('wiring-saved')
     } finally {
       if (prevThemesPath === undefined) delete process.env.STYLEWX_THEMES_PATH
       else process.env.STYLEWX_THEMES_PATH = prevThemesPath
@@ -447,8 +471,8 @@ describe('stylewx MCP Server (in-memory)', () => {
     expect(data.media_id).toBe('draft_mcp')
   })
 
-  it('publish_draft 把 brand 交给 service 解析品牌包内相对封面', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'stylewx-publish-brand-'))
+  it('publish_draft 品牌相对封面走真实文件解析，并在本地校验阶段短路', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'stylewx-publish-local-'))
     const prevBrandsPath = process.env.STYLEWX_BRANDS_PATH
     process.env.STYLEWX_BRANDS_PATH = join(root, 'brands')
     const coverDir = join(root, 'brands', 'tide-notes', 'assets')
@@ -461,32 +485,48 @@ describe('stylewx MCP Server (in-memory)', () => {
         'hex',
       ),
     )
-    const requested: string[] = []
-    const fetchMock = async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
-      const url = String(input)
-      requested.push(url)
-      if (url.includes('/cgi-bin/token')) return Response.json({ access_token: 't', expires_in: 7200 })
-      if (url.includes('/cgi-bin/material/add_material')) return Response.json({ media_id: 'thumb_m', url: 'https://mmbiz.qpic.cn/u' })
-      if (url.includes('/cgi-bin/draft/add')) return Response.json({ media_id: 'draft_brand' }, { status: 200 })
-      return Response.json({})
-    }
-    const wechat = new WeChatClient({ appId: 'a', appSecret: 's', baseUrl: 'https://api.weixin.qq.com', fetchImpl: fetchMock as never })
     try {
+      // 真实 WeChatClient，凭据为空、baseUrl 指向本地未监听端口：只验证本地阶段，
+      // 不伪造 token / 素材 / 草稿成功响应，也不连接外部服务。
+      const wechat = new WeChatClient({ appId: '', appSecret: '', baseUrl: 'http://127.0.0.1:1' })
       const { client } = await startClient({ wechat })
-      const res = await client.callTool({
+
+      const invalid = await client.callTool({
         name: 'publish_draft',
         arguments: {
-          title: '品牌封面',
-          html: '<section><p>正文</p></section>',
+          title: '本地校验',
+          html: '<section><script>x</script></section>',
           coverImage: 'assets/cover.png',
           brand: 'tide-notes',
         },
       })
-      const data = parseText(res as never)
-      expect(data.media_id).toBe('draft_brand')
-      expect(data.coverMediaId).toBe('thumb_m')
-      expect(requested.some((u) => u.includes('assets/cover.png'))).toBe(false)
-      expect(requested.some((u) => u.includes('/cgi-bin/material/add_material'))).toBe(true)
+      expect((invalid as { isError?: boolean }).isError).toBe(true)
+      expect(parseText(invalid as never).error.code).toBe('validation_failed')
+
+      const noBrand = parseText((await client.callTool({
+        name: 'publish_draft',
+        arguments: {
+          title: '缺基准',
+          html: '<section><p>正文</p></section>',
+          coverImage: 'assets/cover.png',
+        },
+      })) as never)
+      expect(noBrand.error.code).toBe('missing_cover')
+      expect(String(noBrand.error.message)).toContain('没有提供解析基准')
+
+      const resolved = parseText((await client.callTool({
+        name: 'publish_draft',
+        arguments: {
+          title: '真实封面',
+          html: '<section><p>正文</p></section>',
+          coverImage: 'assets/cover.png',
+          brand: 'tide-notes',
+        },
+      })) as never)
+      // 真实封面文件读取成功后才会进入取 token；本地关闭端口连接失败，不再报缺解析基准。
+      expect(resolved.error.code).toBe('publish_failed')
+      expect(String(resolved.error.message)).not.toContain('没有提供解析基准')
+      expect(String(resolved.error.message)).not.toContain('封面图无法解析')
     } finally {
       if (prevBrandsPath === undefined) delete process.env.STYLEWX_BRANDS_PATH
       else process.env.STYLEWX_BRANDS_PATH = prevBrandsPath
