@@ -70,6 +70,11 @@ describe('compat cases generator (L1)', () => {
         '任务列表仍触发禁用标签校验错误',
       )
 
+      const longToken = manifest.cases.find((item) => item.id === 'edge-long-token')
+      const longTokenHtml = readFileSync(join(outA, longToken.html), 'utf8')
+      assert.match(longTokenHtml, /^<section style="[^"]*word-break: break-word;/)
+      assert.ok(!/^<section style="[^"]*overflow/.test(longTokenHtml), '长英文修复不能靠根节点 overflow 隐藏裁切')
+
       assert.deepEqual(
         JSON.parse(readFileSync(join(outA, 'manifest.json'), 'utf8')),
         JSON.parse(readFileSync(join(outB, 'manifest.json'), 'utf8')),

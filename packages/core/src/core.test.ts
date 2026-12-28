@@ -242,6 +242,20 @@ describe('renderMarkdownToHtml', () => {
     expect(validateHtml(html).issues.filter((issue) => issue.severity === 'error')).toEqual([])
   })
 
+  it('未声明 wordBreak 的主题默认给根节点断行兜底，长英文不撑宽且不靠 overflow 裁切', () => {
+    const longToken = 'A'.repeat(240)
+    const { html } = renderMarkdownToHtml(`正文 ${longToken}`, theme)
+    const style = /^<section style="([^"]*)"/.exec(html)?.[1] ?? ''
+    expect(style).toContain('word-break: break-word')
+    expect(style).not.toContain('overflow')
+    expect(validateHtml(html).issues.filter((issue) => issue.severity === 'error')).toEqual([])
+
+    // 代码块保留自身横向滚动，不被根节点断行策略改写为裁切
+    const codeHtml = renderMarkdownToHtml(`\`\`\`ts\nconst x = '${longToken}'\n\`\`\``, theme).html
+    expect(codeHtml).toContain('<pre')
+    expect(codeHtml).toMatch(/<pre[^>]*overflow-x: auto/)
+  })
+
   it('根节点 font-family 不含引号，不会被微信 style 解析器搞崩（回归）', () => {
     const { html } = renderMarkdownToHtml('# 标题', theme)
     const match = /^<section style="([^"]*)">/.exec(html)

@@ -141,7 +141,11 @@ export function compileRootBaseStyle(theme: Theme, options: RootBaseStyleOptions
   if (t.letterSpacing) parts.push(`letter-spacing: ${t.letterSpacing};`)
   // 有 :::canvas 时交给画布，避免与画布 padding 叠加。
   if (t.pagePadding && !options.hasCanvas) parts.push(`padding: ${t.pagePadding};`)
-  if (t.wordBreak) parts.push(`word-break: ${t.wordBreak};`)
+  // 正文断行兜底：缺少断行策略的主题（原创/社区主题均未声明 wordBreak）遇到连续长英文或 URL 时，
+  // 会把整个页面撑出横向滚动条。这里默认补 break-word；主题显式声明的 wordBreak 优先。
+  // 不用 overflow:hidden/clip 裁切（会丢内容）；代码块靠 pre 的 white-space:pre 与 overflow-x:auto
+  // 保持横滑，hscroll 组件也继续由自身滚动容器收纳。
+  parts.push(`word-break: ${t.wordBreak ?? 'break-word'};`)
   // 页底色（可选）：不设就不输出。它是深色模式下正文可读性的关键，
   // 但 background-color 在白名单 GRAY 档，会带一条提示 —— 交由使用者权衡，不默认开启。
   if (t.pageBackgroundColor) parts.push(`background-color: ${t.pageBackgroundColor};`)

@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`快照测试 > 固定 Markdown + 固定主题 → 固定 HTML 结构 1`] = `
-"<section style="font-family: IBM Plex Sans, -apple-system, BlinkMacSystemFont, PingFang SC, Microsoft YaHei, sans-serif; font-size: 15px; color: #1e293b; line-height: 1.75;"><h1 style="color: #1e293b; font-size: 1.5em; font-weight: 700; line-height: 1.32; letter-spacing: 0.01em; margin: 0 0 0.85em;">快照标题</h1>
+"<section style="font-family: IBM Plex Sans, -apple-system, BlinkMacSystemFont, PingFang SC, Microsoft YaHei, sans-serif; font-size: 15px; color: #1e293b; line-height: 1.75; word-break: break-word;"><h1 style="color: #1e293b; font-size: 1.5em; font-weight: 700; line-height: 1.32; letter-spacing: 0.01em; margin: 0 0 0.85em;">快照标题</h1>
 <p style="color: #1e293b; font-size: 15px; line-height: 1.75; letter-spacing: 0.04em; margin: 0 0 16px;">正文一段，<strong style="color: #1e293b; font-weight: 700;">加粗</strong>。</p>
 <ul style="padding-left: 1.35em; margin: 0 0 16px; list-style: disc;">
 <li style="line-height: 1.75; margin: 0 0 0.35em;">项一</li>
