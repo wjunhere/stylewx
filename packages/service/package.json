@@ -47,7 +47,7 @@
     "@stylewx/theme": "workspace:*",
     "@stylewx/validator": "workspace:*",
     "fflate": "^0.8.3",
-    "fs-native-extensions": "^1.6.0",
+    "fs-native-extensions": "1.5.5",
     "semver": "^7.8.5",
     "zod": "^4.0.0"
   },
