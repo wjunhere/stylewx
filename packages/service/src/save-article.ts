@@ -2,9 +2,10 @@
  * 把最终 Markdown 落盘，并返回可直接打开的本地编辑器地址。
  * 这是「agent 生成 → 人在编辑器里微调」的交接点。
  */
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { serviceError } from './errors.js'
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { serviceError, serviceErrorSchema } from './errors.js'
+import { atomicWrite, withFileLock } from './storage.js'
 import { parseFrontMatter, stringifyFrontMatter } from './front-matter.js'
 
 export interface SaveArticleParams {
@@ -180,12 +181,13 @@ export function saveArticle(params: SaveArticleParams): SaveArticleResult {
   const contents = writeMeta ? stringifyFrontMatter({ title, theme }, body) : body
 
   // 先做护栏再写：宁可整次操作失败，也不要写一半或静默覆盖。
-  assertNotAccidentalShrink(target, Buffer.byteLength(contents, 'utf8'), params.force)
-
   try {
-    mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, contents, 'utf8')
+    withFileLock(target, () => {
+      assertNotAccidentalShrink(target, Buffer.byteLength(contents, 'utf8'), params.force)
+      atomicWrite(target, contents)
+    })
   } catch (error) {
+    if (serviceErrorSchema.safeParse(error).success) throw error
     throw serviceError(
       'save_failed',
       `写入失败：${error instanceof Error ? error.message : String(error)}`,

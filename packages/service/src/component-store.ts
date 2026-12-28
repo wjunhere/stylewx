@@ -3,8 +3,9 @@
  * 默认存到用户级 `~/.stylewx/components.json`（可用 STYLEWX_COMPONENTS_PATH 覆盖）。
  * 注意：本模块使用 Node fs —— 只允许出现在 service 层。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { readStore, uniqueNames, withFileLock, writeStore } from './storage.js'
 import { homedir } from 'node:os'
 import { COMPONENT_RENDERERS, renderUserComponent } from '@stylewx/components'
 import type { UserComponentDef } from '@stylewx/components'
@@ -47,29 +48,22 @@ export function reservedComponentNames(): Set<string> {
   ])
 }
 
-function readComponents(file: string): UserComponentDef[] {
-  try {
-    if (!existsSync(file)) return []
-    const raw = readFileSync(file, 'utf8')
-    const data = JSON.parse(raw) as { components?: UserComponentDef[] } | UserComponentDef[]
-    const arr = Array.isArray(data) ? data : (data.components ?? [])
-    return arr.filter(
-      (c): c is UserComponentDef =>
-        !!c && typeof c === 'object' && typeof c.name === 'string' && typeof c.template === 'string',
-    )
-  } catch {
-    return []
-  }
-}
+const component = z.looseObject({
+  name: z.string().regex(NAME_RE),
+  template: z.string().refine(value => !!value.trim()),
+  description: z.string().default(''),
+  defaults: z.record(z.string(), z.string()).optional(),
+  slots: z.array(z.string()).optional(),
+})
+const snapshot = z.looseObject({ components: z.array(component).refine(uniqueNames) })
 
-function writeComponents(file: string, components: UserComponentDef[]): void {
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, JSON.stringify({ components }, null, 2), 'utf8')
+function readComponents(file: string): { components: UserComponentDef[] } {
+  return readStore(file, input => snapshot.parse(Array.isArray(input) ? { components: input } : input), { components: [] })
 }
 
 /** 列出本地自定义组件（渲染时直接注入用）。 */
 export function listUserComponents(opts?: ComponentStoreOptions): UserComponentDef[] {
-  return readComponents(storeFile(opts)).map((c) => structuredClone(c))
+  return readComponents(storeFile(opts)).components
 }
 
 /** 列出本地自定义组件（MCP 返回用）。 */
@@ -166,8 +160,8 @@ export interface SaveComponentResult {
   warnings: string[]
 }
 
-/** 保存（或覆盖）一个自定义组件定义，保存前做模板自检。 */
-export function saveUserComponent(input: unknown, opts?: ComponentStoreOptions): SaveComponentResult {
+/** 品牌和组件库共用校验，校验阶段不写盘。 */
+export function prepareUserComponent(input: unknown): UserComponentDef {
   if (!input || typeof input !== 'object') {
     throw serviceError('invalid_component', '组件定义必须是对象。', '请提供 { name, template, description? }。')
   }
@@ -216,23 +210,33 @@ export function saveUserComponent(input: unknown, opts?: ComponentStoreOptions):
     )
   }
 
+  return component.parse(def)
+}
+
+export function saveUserComponent(input: unknown, opts?: ComponentStoreOptions): SaveComponentResult {
+  const def = prepareUserComponent(input)
   const file = storeFile(opts)
-  const all = readComponents(file)
-  const idx = all.findIndex((c) => c.name === name)
-  if (idx >= 0) all[idx] = def
-  else all.push(def)
-  writeComponents(file, all)
+  withFileLock(file, () => {
+    const data = readComponents(file)
+    const idx = data.components.findIndex(c => c.name === def.name)
+    if (idx >= 0) data.components[idx] = def
+    else data.components.push(def)
+    writeStore(file, data)
+  })
   return { component: def, warnings: [] }
 }
 
 /** 删除一个自定义组件。 */
 export function deleteUserComponent(name: string, opts?: ComponentStoreOptions): { deleted: string } {
   const file = storeFile(opts)
-  const all = readComponents(file)
-  const next = all.filter((c) => c.name !== name)
-  if (next.length === all.length) {
-    throw serviceError('invalid_component', `没有自定义组件「${name}」。`, '请用 list_components 查看已定义的自定义组件。')
-  }
-  writeComponents(file, next)
+  withFileLock(file, () => {
+    const data = readComponents(file)
+    const idx = data.components.findIndex(c => c.name === name)
+    if (idx < 0) {
+      throw serviceError('invalid_component', `没有自定义组件「${name}」。`, '请用 list_components 查看已定义的自定义组件。')
+    }
+    data.components.splice(idx, 1)
+    writeStore(file, data)
+  })
   return { deleted: name }
 }

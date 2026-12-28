@@ -3,8 +3,9 @@
  * 默认存到用户级 `~/.stylewx/themes.json`（可用环境变量 STYLEWX_THEMES_PATH 覆盖）。
  * 注意：本模块使用 Node fs —— 只允许出现在 service 层（core/theme/validator 保持同构，不得引用）。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { readStore, uniqueNames, withFileLock, writeStore } from './storage.js'
 import { homedir } from 'node:os'
 import { validateTheme, getPresetTheme } from '@stylewx/theme'
 import type { Theme } from '@stylewx/theme'
@@ -30,52 +31,22 @@ function storeFile(opts?: ThemeStoreOptions): string {
   return opts?.file ?? process.env.STYLEWX_THEMES_PATH ?? DEFAULT_FILE
 }
 
-interface StoreShape {
-  themes: Theme[]
-  /** 主题名 → 来源。存量文件没有这个字段 → 视为「未知」（见 deleteTheme）。 */
-  origins?: Record<string, string>
-}
+const snapshot = z.looseObject({
+  themes: z.array(z.custom<Theme>(value => validateTheme(value).ok)).refine(uniqueNames),
+  origins: z.record(z.string(), z.string().min(1)).optional(),
+})
 
-/** 读取已保存的主题（文件缺失或损坏时返回空，不抛错）。 */
-function readSavedThemes(file: string): Theme[] {
-  try {
-    if (!existsSync(file)) return []
-    const raw = readFileSync(file, 'utf8')
-    const data = JSON.parse(raw) as StoreShape | Theme[]
-    const arr = Array.isArray(data) ? data : (data.themes ?? [])
-    return arr.filter((t): t is Theme => !!t && typeof t === 'object' && typeof (t as Theme).name === 'string')
-  } catch {
-    return []
-  }
-}
-
-function writeSavedThemes(file: string, themes: Theme[], origins?: Record<string, string>): void {
-  mkdirSync(dirname(file), { recursive: true })
-  const shape: StoreShape = { themes }
-  if (origins && Object.keys(origins).length) shape.origins = origins
-  writeFileSync(file, JSON.stringify(shape, null, 2), 'utf8')
-}
-
-/** 读旁挂的来源表（文件缺失/损坏/老版本无此字段 → 空表）。 */
-function readOrigins(file: string): Record<string, string> {
-  try {
-    if (!existsSync(file)) return {}
-    const data = JSON.parse(readFileSync(file, 'utf8')) as StoreShape | Theme[]
-    if (Array.isArray(data)) return {}
-    const raw = data.origins
-    if (!raw || typeof raw !== 'object') return {}
-    const out: Record<string, string> = {}
-    for (const [k, v] of Object.entries(raw)) if (typeof v === 'string' && v) out[k] = v
-    return out
-  } catch {
-    return {}
-  }
+function readThemes(file: string) {
+  return readStore(file, input => {
+    const data = snapshot.parse(Array.isArray(input) ? { themes: input } : input)
+    return { ...data, origins: Object.assign(Object.create(null) as Record<string, string>, data.origins) }
+  }, { themes: [], origins: Object.create(null) as Record<string, string> })
 }
 
 /** 列出所有已保存的自定义主题（附来源表，供 delete_theme 与 agent 判断）。 */
 export function listSavedThemes(opts?: ThemeStoreOptions): { themes: Theme[]; origins: Record<string, string> } {
-  const file = storeFile(opts)
-  return { themes: readSavedThemes(file).map((t) => structuredClone(t)), origins: readOrigins(file) }
+  const { themes, origins } = readThemes(storeFile(opts))
+  return { themes, origins }
 }
 
 /**
@@ -94,13 +65,14 @@ export function saveTheme(input: unknown, opts?: ThemeStoreOptions): { theme: Th
   }
   const theme = result.theme
   const file = storeFile(opts)
-  const all = readSavedThemes(file)
-  const origins = readOrigins(file)
-  const idx = all.findIndex((t) => t.name === theme.name)
-  if (idx >= 0) all[idx] = structuredClone(theme)
-  else all.push(structuredClone(theme))
-  origins[theme.name] = opts?.origin ?? 'agent'
-  writeSavedThemes(file, all, origins)
+  withFileLock(file, () => {
+    const data = readThemes(file)
+    const idx = data.themes.findIndex(t => t.name === theme.name)
+    if (idx >= 0) data.themes[idx] = theme
+    else data.themes.push(theme)
+    data.origins[theme.name] = z.string().min(1).parse(opts?.origin ?? 'agent')
+    writeStore(file, data)
+  })
   return { theme }
 }
 
@@ -117,7 +89,7 @@ export function exportTheme(input: unknown, opts?: ThemeStoreOptions): { theme: 
   }
   if (typeof input === 'string' && input.trim()) {
     const name = input.trim()
-    const saved = readSavedThemes(storeFile(opts)).find((t) => t.name === name)
+    const saved = readThemes(storeFile(opts)).themes.find((t) => t.name === name)
     if (saved) return { theme: structuredClone(saved) }
     const preset = getPresetTheme(name)
     if (preset) return { theme: structuredClone(preset) }
@@ -135,8 +107,12 @@ export function exportTheme(input: unknown, opts?: ThemeStoreOptions): { theme: 
  */
 export function deleteTheme(name: string, opts?: ThemeStoreOptions): { deleted: string } {
   const file = storeFile(opts)
-  const all = readSavedThemes(file)
-  const origins = readOrigins(file)
+  return withFileLock(file, () => removeTheme(file, name, opts))
+}
+
+function removeTheme(file: string, name: string, opts?: ThemeStoreOptions) {
+  const data = readThemes(file)
+  const { themes: all, origins } = data
   const origin = origins[name]
   if (origin?.startsWith('brand:')) {
     throw serviceError(
@@ -155,6 +131,6 @@ export function deleteTheme(name: string, opts?: ThemeStoreOptions): { deleted: 
   const next = all.filter((t) => t.name !== name)
   if (next.length === all.length) throw serviceError('invalid_theme', `没有已保存的主题「${name}」。`, '请用 list_saved_themes 查看已存主题。')
   delete origins[name]
-  writeSavedThemes(file, next, origins)
+  writeStore(file, { ...data, themes: next })
   return { deleted: name }
 }

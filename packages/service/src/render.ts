@@ -26,12 +26,8 @@ function safeUserComponents(
   explicit?: Record<string, UserComponentDef>,
 ): Record<string, UserComponentDef> | undefined {
   if (explicit) return explicit
-  try {
-    const map = userComponentMap()
-    return Object.keys(map).length > 0 ? map : undefined
-  } catch {
-    return undefined
-  }
+  const map = userComponentMap()
+  return Object.keys(map).length > 0 ? map : undefined
 }
 
 function assertValidTheme(theme: Theme): Theme {
