@@ -1,5 +1,26 @@
 # @stylewx/service
 
+## 0.9.0
+
+### Patch Changes
+
+- 17f093c: 编辑器、MCP 和 REST 发布前统一检查正文，跳过预览截图。组件报错、校验失败或图片无法搬运时停止建稿。关闭自动搬运时，需上传的图片也会阻止建稿。编辑器忽略过期预览结果。
+- 6dce419: 主题库和组件库损坏时会报错并保留原件。保存时使用跨进程文件锁和原子替换，避免并发更新丢失或写入中断导致文件截断。
+- 01b224a: 收紧入口与 service 边界：编辑器端点的渲染、HTML 导入、上传图片处理、文章读取、封面生成与品牌包字节导入导出下沉到 service；生成主题保存与发布本地图片解析由 service 统一提供，编辑器和 REST 不再各写一份规则。
+- d1a9242: 新增统一的渲染编译入口：`compileMarkdown` 每次只解析一次组件树，并复用同一轮的主题校验、组件树与诊断；`renderPreview` 与 `renderFragment` 共享同一份编译结果，片段渲染不再二次解析 Markdown，公开 API 与输出保持兼容。
+- Updated dependencies [ae54e7c]
+- Updated dependencies [17f093c]
+- Updated dependencies [beb13fb]
+- Updated dependencies [beb13fb]
+- Updated dependencies [0f5b3ec]
+- Updated dependencies [d1a9242]
+  - @stylewx/components@0.9.0
+  - @stylewx/publisher@0.9.0
+  - @stylewx/theme@0.9.0
+  - @stylewx/core@0.9.0
+  - @stylewx/preview@0.9.0
+  - @stylewx/validator@0.9.0
+
 ## 0.8.4
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # @stylewx/core
 
+## 0.9.0
+
+### Minor Changes
+
+- d1a9242: 新增统一的渲染编译入口：`compileMarkdown` 每次只解析一次组件树，并复用同一轮的主题校验、组件树与诊断；`renderPreview` 与 `renderFragment` 共享同一份编译结果，片段渲染不再二次解析 Markdown，公开 API 与输出保持兼容。
+
+### Patch Changes
+
+- beb13fb: GFM 任务列表不再输出微信会过滤的 `<input type="checkbox">`，改为带 `data-swx-task` 状态的内联 `<span>` 标记（勾选带 ✓、未勾选留空框，保留文字与嵌套，普通列表不受影响）；任务列表样刊不再触发禁用标签校验错误。
+- Updated dependencies [ae54e7c]
+- Updated dependencies [beb13fb]
+  - @stylewx/components@0.9.0
+  - @stylewx/theme@0.9.0
+
 ## 0.8.4
 
 ### Patch Changes

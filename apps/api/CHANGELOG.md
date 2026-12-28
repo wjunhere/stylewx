@@ -1,5 +1,21 @@
 # @stylewx/api
 
+## 0.9.0
+
+### Patch Changes
+
+- 17f093c: 编辑器、MCP 和 REST 发布前统一检查正文，跳过预览截图。组件报错、校验失败或图片无法搬运时停止建稿。关闭自动搬运时，需上传的图片也会阻止建稿。编辑器忽略过期预览结果。
+- 01b224a: 收紧入口与 service 边界：编辑器端点的渲染、HTML 导入、上传图片处理、文章读取、封面生成与品牌包字节导入导出下沉到 service；生成主题保存与发布本地图片解析由 service 统一提供，编辑器和 REST 不再各写一份规则。
+- Updated dependencies [17f093c]
+- Updated dependencies [beb13fb]
+- Updated dependencies [6dce419]
+- Updated dependencies [0f5b3ec]
+- Updated dependencies [01b224a]
+- Updated dependencies [d1a9242]
+  - @stylewx/service@0.9.0
+  - @stylewx/publisher@0.9.0
+  - @stylewx/theme@0.9.0
+
 ## 0.8.4
 
 ### Patch Changes
