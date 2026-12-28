@@ -2,4 +2,4 @@
 "@stylewx/mcp-server": patch
 ---
 
-MCP 新增可选精简工具集：设置 `STYLEWX_MCP_TOOLSET=slim` 后只暴露排版主流程的 14 个工具，默认保持完整 28 工具兼容。精简模式保留原有参数校验、发布前检查与防误用提示，说明见 `apps/mcp-server/TOOLSET.md`。
+MCP 新增精简工具集：只暴露排版主流程的 14 个工具，覆盖品牌、主题/组件、渲染、评审与交接/发布主流程；保留原有参数校验、发布前检查与防误用描述，未暴露工具调用返回 `Tool ... not found` 而不会隐式回退。说明见 `apps/mcp-server/TOOLSET.md`。

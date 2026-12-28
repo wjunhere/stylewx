@@ -18,9 +18,12 @@ description: 用 stylewx MCP 把 Markdown 排成一篇可发布的微信公众�
 ## 前置检查
 
 - stylewx MCP 已连接（能调到 `list_themes` / `list_components`）。
+- **默认工具集是 lean（14 个工具）**：`STYLEWX_MCP_TOOLSET` 未设置 / `lean` / 旧别名 `slim` 都只暴露排版主流程。
+  需要 `generate_theme`、`analyze_article`、`brand_learn`、`brand_doctor`、`save_component` 等完整工具时，
+  让用户在配置里设 `STYLEWX_MCP_TOOLSET=full`（非法值启动即报错；REST API / 编辑器 / CLI 不受影响）。
 - 发布需要 `WECHAT_APP_ID` / `WECHAT_APP_SECRET`。
 - **主题设计由你（agent）完成**：你直接产出主题 JSON，用 `save_theme` / `brand_save` 固化，
-  MCP 负责校验（Schema + 微信白名单）与渲染。`generate_theme` 仅在无 agent 场景（REST API）作为回退。
+  MCP 负责校验（Schema + 微信白名单）与渲染。`generate_theme` 仅在无 agent 场景（REST API）或 full 模式作为回退。
 
 缺配置时工具会返回 `missing_*` 错误，**不要重试**，直接告诉用户去配。
 
@@ -59,7 +62,8 @@ brand_list                  # 有哪些品牌档案？
 - `doc`（brand.md 品牌宪法）：**仔细读**，里面有色彩论证、语气规则、禁忌、迭代记录
 - `components`：品牌专属组件（`:::组件名` 直接用）
 
-排版时严格执行 brand.md 里的 voice 与 taboos。用户提出新偏好时，发布后用 `brand_learn` 记下来。
+排版时严格执行 brand.md 里的 voice 与 taboos。用户提出新偏好时，发布后用 `brand_save` 更新档案；
+要追加迭代记录（`brand_learn`）需切到 `STYLEWX_MCP_TOOLSET=full`。
 
 **没有档案** → `brand_interview` 拿问卷 → **一次性批量**问用户 → 你来提炼设计。
 
@@ -81,7 +85,7 @@ brand_list                  # 有哪些品牌档案？
 
 用户没有品牌档案、也不急着建档时（或明确说「随便排排」）：
 
-1. `analyze_article` 理解内容 → 设计 3 个温度不同的主题变体：
+1. 直接读文章内容确定基调（full 模式可用 `analyze_article`）→ 设计 3 个温度不同的主题变体：
    - 方向 A 安稳：安静/中性，安全的选择
    - 方向 B 反差：不同温度，拉开距离
    - 方向 C 大胆：强制大胆款，打破惯性
@@ -110,7 +114,7 @@ brand_list                  # 有哪些品牌档案？
 版式原语（`bleed` / `screen` / `overlap` / `split` / `col` / `hscroll` / `vtext` / `fold` / `hero`）
 不算在内——它们是在搭版面，不是往正文里塞装饰。
 
-- 如果内置组件覆盖不到某种表达（数据对比条、评分卡、CTA 块…），先 `save_component` 定义它再写正文。
+- 如果内置组件覆盖不到某种表达（数据对比条、评分卡、CTA 块…）：有品牌档案时把组件定义放进 `brand_save.components` 归档（默认 lean 可用）；品牌档案外的临时组件需切 `STYLEWX_MCP_TOOLSET=full` 后用 `save_component`。
 - 有品牌档案时优先用品牌专属组件；需要新组件时以品牌名为前缀命名并 `brand_save` 更新档案。
 - 组件纪律：**同一种组件在全文重复出现会形成节奏感**，比每节换新花样更高级。
 
@@ -159,9 +163,10 @@ publish_draft{title, markdown, theme, author?, digest?, coverImage?, brand?}
 
 ```
 save_article{markdown, title, theme}    # → editorUrl，交给人在本地编辑器微调
-brand_learn{name, note}                 # 把这次学到的记入品牌档案
+brand_learn{name, note}                 # 仅 full 模式：把这次学到的记入品牌档案
 ```
 
+默认 lean 不暴露 `brand_learn`；需要把本次反馈追加成品牌迭代记录时，明确告诉用户需切 `STYLEWX_MCP_TOOLSET=full`。
 `brand_learn` 记什么：用户的反馈（「嫌卡片太花」）、你的修正决策（「h2 加左边框更好」）、踩过的坑。
 这些记录下次 `brand_apply` 时会随品牌宪法一起读到——**品牌档案就是这样越用越准的**。
 
@@ -177,14 +182,16 @@ stylewx brand install  <包> [--as <名字>] [--new]                # 安装 / �
 stylewx brand doctor   [name]                                   # 三方一致性体检，退出码非零 = 不一致
 ```
 
-> **品牌组件必须通过 `brand_save` 归档案，否则不会随 `.brand` 包走。**
+> **品牌组件必须通过 `brand_save` 的 `components` 字段归档案，否则不会随 `.brand` 包走。**
 >
-> 包只带 `profile.components` 里列的组件。用 `save_component` 单独建的组件只进本机全局库：
+> 默认 lean 下用 `brand_save.components` 直接提交品牌组件；`save_component` 仅在 full 模式可用。
+> 包只带 `profile.components` 里列的组件。用 `save_component`（full 模式）单独建的组件只进本机全局库：
 > **本机渲染完全正常，装到别的环境就退化成普通 Markdown** —— 这种缺失在本机永远看不出来。
 
 实测踩过：`hip-quote` 三篇文章都在用、品牌迭代记录里也写着它，却只躺在 `~/.stylewx/components.json`；
 把包装进干净环境才报「未知组件 `hip-quote`，已按普通 Markdown 渲染其正文」。
-所以新建品牌专属组件的正确顺序是：`save_component` 建好 → **`brand_save` 把完整组件清单再写一遍档案**。
+所以新建品牌专属组件的正确顺序是：默认 lean 下直接写进 `brand_save.components`；若在 full 模式用 `save_component` 建好，
+再 **`brand_save` 把完整组件清单写进档案**。
 打包前跑一次 `brand doctor`：游离组件（在全局库、却不属于任何品牌档案）会被列为警告。
 **打包后再跑一次** `node apps/mcp-server/scripts/verify-brand-pack.mjs <包> --articles <该品牌文章目录>`：
 它把包装进干净环境逐个渲染，缺件/退化就退出码非零。两者不可互相替代 ——
@@ -278,7 +285,7 @@ doctor 查的是「本机有没有游离组件」，它查的是「**这个包�
 - 交互只能用内联 SVG + SMIL（微信正文禁 JS），`<details>` / `<input>` / `<script>` 都不行。
 - **暗色整页主题必须配合 canvas**：`canvasBg` token 只有在正文用 `::::canvas` 包裹时才生效（否则读者看到的是白底 + 暗色文字，完全不可读）。设计暗场主题时，SKILL 工作流要在排第一步就把 canvas 包裹写进模板。
 - **读者端会夹宽度**：`.rich_media_content *{max-width:100%!important}` 把任何超过 100% 的宽度夹回去。
-  出血块组件已自带 `max-width:200% !important`；你自己 `save_component` 做宽于正文的块时必须补 `!important` ——
+  出血块组件已自带 `max-width:200% !important`；你自己用 `brand_save.components`（或 full 模式的 `save_component`）做宽于正文的块时必须补 `!important` ——
   否则症状是「左边贴死、右边一条白边」，而本地预览与草稿 API 都看不出来。
 
 ## 自定义组件样式
@@ -329,13 +336,14 @@ doctor 查的是「本机有没有游离组件」，它查的是「**这个包�
 
 ## 定义新组件（内置 26 个不够用时）
 
-用 `save_component` 把 HTML 模板存成新组件，之后用 `:::名字` 调用。
+默认 lean 下通过 `brand_save.components` 提交品牌专属组件；以下的 `save_component` 模板说明仅适用 full 模式
+（`STYLEWX_MCP_TOOLSET=full`），它把 HTML 模板存成组件，之后用 `:::名字` 调用。
 
 **先分类再动手 —— 三个桶决定了该不该做：**
 
 | 想要的东西 | 属于哪个桶 | 怎么做 |
 | --- | --- | --- |
-| 数据对比条、评分卡、CTA 块… | **排版原语** | ✅ `save_component` 自定义 |
+| 数据对比条、评分卡、CTA 块… | **排版原语** | ✅ `brand_save.components`（默认）或 `save_component`（full） |
 | 音乐 / 推荐搜索这类平台内建
 （落地是 `<mp-common-*>`，数据全在属性上） | **平台内建·自包含** | ✅ 做占位块 + 发布时自动插入（照 `:::music`）|
 | 账号名片 / 小程序 / 投票 / 问答 / 地理位置 / 礼物 / 视频号 | **平台实体引用** | ❌ **别做** —— 需要 id / appid / POI / 商品等平台对象，
@@ -357,7 +365,7 @@ save_component{
 
 保存时自动做微信校验：`script`/`style`/`iframe`、`on*` 事件、`position`/`filter` 直接拒绝。
 品牌专属组件必须**以品牌名为前缀**（如 `tide-quote`）命名，**并 `brand_save` 更新进品牌档案** ——
-只 `save_component` 而不归档案的组件不会随 `.brand` 包走，换台机器就掉样式（见「品牌打包与分发」一节）。
+只用 `save_component`（full 模式）建立而不归进 `brand_save.components` 的组件不会随 `.brand` 包走，换台机器就掉样式（见「品牌打包与分发」一节）。
 
 ## 组件选择速查
 

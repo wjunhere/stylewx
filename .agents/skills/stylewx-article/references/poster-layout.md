@@ -265,7 +265,7 @@ iOS ❌。
 
 - `:::bleed` / `:::screen` / `:::overlap{edge}` / `:::split{edge}` / `:::hscroll{edge}` / `:::hero{edge}`
   **已经自带** `max-width:200% !important`，不要自己再补一条，也不要覆盖它。
-- 你自己用 `save_component` 做「宽于正文的块」时，必须自己写上 `max-width:…!important`。
+- 你自己用 `brand_save.components`（默认 lean）或 `save_component`（full 模式）做「宽于正文的块」时，必须自己写上 `max-width:…!important`。
 - 看到单边白边**不要靠加 `edge` 去救**：那只会把右边留在原地、把左边裁更多。
 
 **② `screen{pad}` 一身二职 → 内容缩进用 `text-pad`。**

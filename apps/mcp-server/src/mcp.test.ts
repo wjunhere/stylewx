@@ -41,6 +41,16 @@ async function withEnv(vars: Record<string, string | undefined>, fn: () => Promi
   }
 }
 
+/** 只在创建 Server 时临时设 full；注册完成后即可恢复环境变量（工具清单已按创建时模式固定）。 */
+async function startFullClient(deps: ToolDeps = {}) {
+  let started: Awaited<ReturnType<typeof startClient>> | undefined
+  await withEnv({ STYLEWX_MCP_TOOLSET: 'full' }, async () => {
+    started = await startClient(deps)
+  })
+  if (!started) throw new Error('full MCP client 未创建')
+  return started
+}
+
 function fakeLlm(responses: unknown[]): LlmClient {
   let i = 0
   const completeJson = async (_m: LlmMessage[], _o: LlmJsonOptions): Promise<unknown> => {
@@ -62,8 +72,8 @@ describe('stylewx MCP Server (in-memory)', () => {
     expect(data.themes.length).toBeGreaterThanOrEqual(6)
   })
 
-  it('list 出全部工具（清单即契约：少一个都要有人解释）', async () => {
-    const { client } = await startClient()
+  it('full 模式 list 出全部 28 工具（清单即契约：少一个都要有人解释）', async () => {
+    const { client } = await startFullClient()
     const { tools } = await client.listTools()
     const names = tools.map((t) => t.name).sort()
     // 断言完整清单，而不是仅断言数量：数量对不上时这里会直接报出「多了/少了哪个」。
@@ -110,7 +120,7 @@ describe('stylewx MCP Server (in-memory)', () => {
     const themesFile = join(mkdtempSync(join(tmpdir(), 'stylewx-themes-')), 'themes.json')
     const prevThemesPath = process.env.STYLEWX_THEMES_PATH
     process.env.STYLEWX_THEMES_PATH = themesFile
-    const { client } = await startClient()
+    const { client } = await startFullClient()
     // interview 返回问卷结构
     const iv = parseText((await client.callTool({ name: 'brand_interview', arguments: {} }) as never))
     expect(iv.sections.length).toBeGreaterThanOrEqual(4)
@@ -191,7 +201,7 @@ describe('stylewx MCP Server (in-memory)', () => {
     process.env.STYLEWX_THEMES_PATH = themesFile
     process.env.STYLEWX_COMPONENTS_PATH = componentsFile
     try {
-      const { client } = await startClient()
+      const { client } = await startFullClient()
       const theme = {
         name: 'drift-brand',
         description: '测试品牌主题',
@@ -266,7 +276,7 @@ describe('stylewx MCP Server (in-memory)', () => {
       process.env.STYLEWX_BRANDS_PATH = join(srcRoot, 'brands')
       process.env.STYLEWX_THEMES_PATH = join(srcRoot, 'themes.json')
       process.env.STYLEWX_COMPONENTS_PATH = join(srcRoot, 'components.json')
-      const { client } = await startClient()
+      const { client } = await startFullClient()
 
       // 建一个带身份位图的品牌（资产必须落成文件，远程 URL 会被拒）
       const { writeFileSync: write, mkdirSync: mkdir } = await import('node:fs')
@@ -361,7 +371,7 @@ describe('stylewx MCP Server (in-memory)', () => {
   })
 
   it('analyze_article 返回分析结论', async () => {
-    const { client } = await startClient()
+    const { client } = await startFullClient()
     const res = await client.callTool({ name: 'analyze_article', arguments: { markdown: '这是一篇讲前端框架与性能优化的技术文章。' } })
     const data = parseText(res as never)
     expect(data.content.type).toBe('tech')
@@ -390,7 +400,7 @@ describe('stylewx MCP Server (in-memory)', () => {
   })
 
   it('generate_theme 缺 LLM 时返回统一错误（isError,不崩溃）', async () => {
-    const { client } = await startClient()
+    const { client } = await startFullClient()
     const res = await client.callTool({ name: 'generate_theme', arguments: { prompt: '科技风' } })
     expect((res as { isError?: boolean }).isError).toBe(true)
     const data = parseText(res as never)
@@ -399,7 +409,7 @@ describe('stylewx MCP Server (in-memory)', () => {
   })
 
   it('generate_theme 提供 LLM 时生成主题', async () => {
-    const { client } = await startClient({ llm: fakeLlm([getPresetTheme('business')!]) })
+    const { client } = await startFullClient({ llm: fakeLlm([getPresetTheme('business')!]) })
     const res = await client.callTool({ name: 'generate_theme', arguments: { prompt: '商务风' } })
     const data = parseText(res as never)
     expect(data.fallback).toBe(false)
@@ -412,7 +422,7 @@ describe('stylewx MCP Server (in-memory)', () => {
     const prevThemesPath = process.env.STYLEWX_THEMES_PATH
     process.env.STYLEWX_THEMES_PATH = themesFile
     try {
-      const { client } = await startClient()
+      const { client } = await startFullClient()
       const generated = await client.callTool({ name: 'generate_theme', arguments: { prompt: '科技风', save: true } })
       expect((generated as { isError?: boolean }).isError).toBe(true)
       expect(parseText(generated as never).error.code).toBe('missing_llm_config')
@@ -437,7 +447,7 @@ describe('stylewx MCP Server (in-memory)', () => {
     const prevThemesPath = process.env.STYLEWX_THEMES_PATH
     process.env.STYLEWX_THEMES_PATH = themesFile
     try {
-      const { client } = await startClient()
+      const { client } = await startFullClient()
       const theme = getPresetTheme('business')!
       const saved = parseText((await client.callTool({
         name: 'save_theme',
@@ -671,7 +681,7 @@ describe('stylewx MCP Server (in-memory)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'swx-c-'))
     process.env.STYLEWX_COMPONENTS_PATH = join(dir, 'components.json')
     try {
-      const { client } = await startClient()
+      const { client } = await startFullClient()
       const saved = await client.callTool({
         name: 'save_component',
         arguments: {
@@ -706,7 +716,7 @@ describe('stylewx MCP Server (in-memory)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'swx-c-'))
     process.env.STYLEWX_COMPONENTS_PATH = join(dir, 'components.json')
     try {
-      const { client } = await startClient()
+      const { client } = await startFullClient()
       const res = await client.callTool({
         name: 'save_component',
         arguments: { name: 'bad-one', template: '<div><script>alert(1)</script></div>' },
@@ -720,60 +730,95 @@ describe('stylewx MCP Server (in-memory)', () => {
     }
   })
 })
-describe('STYLEWX_MCP_TOOLSET（默认 full / 可选 slim）', () => {
-  it('未设置 / full 保持原 28 工具契约，非法值 fast-fail', async () => {
-    await withEnv({ STYLEWX_MCP_TOOLSET: undefined }, async () => {
+describe('STYLEWX_MCP_TOOLSET（默认 lean / full 显式全量 / slim 等价别名）', () => {
+  const LEAN_NAMES = [
+    'brand_apply',
+    'brand_interview',
+    'brand_list',
+    'brand_save',
+    'list_components',
+    'list_themes',
+    'publish_draft',
+    'render_fragment',
+    'render_preview',
+    'review_article',
+    'save_article',
+    'save_theme',
+    'tweak_theme',
+    'validate_article',
+  ]
+  const FULL_NAMES = [
+    'analyze_article',
+    'brand_apply',
+    'brand_attach_assets',
+    'brand_delete',
+    'brand_doctor',
+    'brand_export',
+    'brand_import',
+    'brand_interview',
+    'brand_learn',
+    'brand_list',
+    'brand_save',
+    'brand_validate',
+    'delete_component',
+    'export_theme',
+    'generate_theme',
+    'list_components',
+    'list_saved_themes',
+    'list_themes',
+    'publish_draft',
+    'render_fragment',
+    'render_preview',
+    'review_article',
+    'save_article',
+    'save_component',
+    'save_theme',
+    'tweak_theme',
+    'upload_video',
+    'validate_article',
+  ]
+
+  async function toolsFor(raw: string | undefined) {
+    let tools: Array<{ name: string; description?: string; inputSchema?: unknown }> = []
+    await withEnv({ STYLEWX_MCP_TOOLSET: raw }, async () => {
       const { client } = await startClient()
-      const { tools } = await client.listTools()
-      expect(tools).toHaveLength(28)
-      const defaultNames = tools.map((t) => t.name).sort()
-
-      await withEnv({ STYLEWX_MCP_TOOLSET: 'full' }, async () => {
-        const full = await startClient()
-        const fullNames = (await full.client.listTools()).tools.map((t) => t.name).sort()
-        expect(fullNames).toEqual(defaultNames)
-      })
+      tools = (await client.listTools()).tools
     })
+    return tools
+  }
 
-    for (const bad of ['tiny', '', 'SLIM', ' full']) {
+  it('未设置 / lean / slim 暴露同一份 14 工具定义，full 暴露完整 28 工具', async () => {
+    const unset = await toolsFor(undefined)
+    const lean = await toolsFor('lean')
+    const slim = await toolsFor('slim')
+    const full = await toolsFor('full')
+
+    expect(unset.map((t) => t.name).sort()).toEqual(LEAN_NAMES)
+    expect(unset).toHaveLength(14)
+    expect(lean).toEqual(unset)
+    expect(slim).toEqual(unset)
+    expect(full.map((t) => t.name).sort()).toEqual(FULL_NAMES)
+    expect(full).toHaveLength(28)
+    // lean 工具定义不能把 agent 指向被移除的工具（如 generate_theme）。
+    for (const hidden of FULL_NAMES.filter((n) => !LEAN_NAMES.includes(n))) {
+      expect(JSON.stringify(unset), `lean 定义不应提及未注册工具 ${hidden}`).not.toContain(hidden)
+    }
+  })
+
+  it('非法工具集值在创建 Server 时 fast-fail', async () => {
+    for (const bad of ['tiny', '', 'LEAN', 'SLIM', 'FULL', ' lean', 'full ', 'slim ']) {
       await withEnv({ STYLEWX_MCP_TOOLSET: bad }, () => {
         expect(() => createMcpServer(), `非法值 ${JSON.stringify(bad)} 应被拒绝`).toThrow(/STYLEWX_MCP_TOOLSET/)
       })
     }
   })
 
-  it('slim 只暴露 14 个覆盖排版主流程的工具', async () => {
-    await withEnv({ STYLEWX_MCP_TOOLSET: 'slim' }, async () => {
-      const { client } = await startClient()
-      const { tools } = await client.listTools()
-      const names = tools.map((t) => t.name).sort()
-      expect(names).toEqual([
-        'brand_apply',
-        'brand_interview',
-        'brand_list',
-        'brand_save',
-        'list_components',
-        'list_themes',
-        'publish_draft',
-        'render_fragment',
-        'render_preview',
-        'review_article',
-        'save_article',
-        'save_theme',
-        'tweak_theme',
-        'validate_article',
-      ])
-      // 精简工具描述不能把 agent 指向被移除的工具（如 generate_theme）。
-      expect(JSON.stringify(tools)).not.toContain('generate_theme')
-    })
-  })
-
-  it('slim 主流程真实调用（真实 MCP 传输 + 本地临时存储，无 mock）', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'stylewx-slim-'))
+  it('默认 lean 主流程真实调用（真实 MCP 传输 + 本地临时存储，无 mock）', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'stylewx-lean-'))
     try {
       await withEnv(
         {
-          STYLEWX_MCP_TOOLSET: 'slim',
+          STYLEWX_MCP_TOOLSET: undefined,
           STYLEWX_BRANDS_PATH: join(root, 'brands'),
           STYLEWX_THEMES_PATH: join(root, 'themes.json'),
           STYLEWX_COMPONENTS_PATH: join(root, 'components.json'),
@@ -795,7 +840,7 @@ describe('STYLEWX_MCP_TOOLSET（默认 full / 可选 slim）', () => {
           expect(interview.sections.length).toBeGreaterThanOrEqual(4)
 
           const theme = {
-            name: 'slim-brand',
+            name: 'lean-brand',
             description: '精简模式测试主题',
             tokens: {
               primaryColor: '#1D5C4A',
@@ -812,18 +857,18 @@ describe('STYLEWX_MCP_TOOLSET（默认 full / 可选 slim）', () => {
             },
           }
           const savedBrand = await call('brand_save', {
-            name: 'slim-brand',
+            name: 'lean-brand',
             description: '精简模式测试号，气质：克制',
             rationale: '主色采自测试主题的深松绿，用于验证精简模式的品牌落盘',
             theme,
           })
-          expect(savedBrand.profile.name).toBe('slim-brand')
+          expect(savedBrand.profile.name).toBe('lean-brand')
 
           const brands = await call('brand_list', {})
-          expect(brands.brands.map((b: { name: string }) => b.name)).toContain('slim-brand')
+          expect(brands.brands.map((b: { name: string }) => b.name)).toContain('lean-brand')
 
-          const applied = await call('brand_apply', { name: 'slim-brand' })
-          expect(applied.theme.name).toBe('slim-brand')
+          const applied = await call('brand_apply', { name: 'lean-brand' })
+          expect(applied.theme.name).toBe('lean-brand')
 
           const tweaked = await call('tweak_theme', {
             theme: applied.theme,
@@ -832,14 +877,14 @@ describe('STYLEWX_MCP_TOOLSET（默认 full / 可选 slim）', () => {
           expect(tweaked.ok).toBe(true)
           expect(tweaked.theme.tokens.primaryColor).toBe('#7C3AED')
 
-          const savedTheme = await call('save_theme', { theme: tweaked.theme, name: 'slim-tweaked' })
-          expect(savedTheme.theme.name).toBe('slim-tweaked')
+          const savedTheme = await call('save_theme', { theme: tweaked.theme, name: 'lean-tweaked' })
+          expect(savedTheme.theme.name).toBe('lean-tweaked')
           const themesAfter = await call('list_themes', {})
-          expect(themesAfter.themes.map((t: { name: string }) => t.name)).toContain('slim-tweaked')
+          expect(themesAfter.themes.map((t: { name: string }) => t.name)).toContain('lean-tweaked')
 
           const fragment = await call('render_fragment', {
             markdown: ':::card{title="片段"}\n正文\n:::',
-            theme: 'slim-tweaked',
+            theme: 'lean-tweaked',
             includeScreenshot: false,
           })
           expect(fragment.components.map((c: { name: string }) => c.name)).toEqual(['card'])
@@ -848,7 +893,7 @@ describe('STYLEWX_MCP_TOOLSET（默认 full / 可选 slim）', () => {
 
           const preview = await call('render_preview', {
             markdown: '# 标题\n\n正文。',
-            theme: 'slim-tweaked',
+            theme: 'lean-tweaked',
           })
           expect(preview.html).not.toContain('<style')
           expect(preview.validation.pass).toBe(true)
@@ -866,19 +911,19 @@ describe('STYLEWX_MCP_TOOLSET（默认 full / 可选 slim）', () => {
 
           const saved = await call('save_article', {
             markdown: '# 测试标题\n\n正文。',
-            path: 'draft/slim.md',
+            path: 'draft/lean.md',
           })
           expect(readFileSync(saved.path, 'utf8')).toContain('测试标题')
           expect(String(saved.editorUrl)).toContain('/editor?file=')
 
           const published = await client.callTool({
             name: 'publish_draft',
-            arguments: { title: '标题', markdown: '# 标题\n\n正文。', theme: 'slim-tweaked' },
+            arguments: { title: '标题', markdown: '# 标题\n\n正文。', theme: 'lean-tweaked' },
           })
           expect((published as { isError?: boolean }).isError).toBe(true)
           expect(parseText(published as never).error.code).toBe('missing_wechat_credential')
 
-          // slim 的服务端错误提示也不能推荐未注册的 generate_theme。
+          // lean 的服务端错误提示也不能推荐未注册的 generate_theme。
           for (const [name, args] of [
             ['render_preview', { markdown: '# 标题\n\n正文。', theme: { name: 'bad-theme' } }],
             ['save_theme', { theme: { name: 'bad-theme' } }],
@@ -895,14 +940,16 @@ describe('STYLEWX_MCP_TOOLSET（默认 full / 可选 slim）', () => {
     }
   })
 
-  it('slim 下被移除的工具不可调用', async () => {
-    await withEnv({ STYLEWX_MCP_TOOLSET: 'slim' }, async () => {
-      const { client } = await startClient()
-      const res = await client.callTool({ name: 'generate_theme', arguments: { prompt: '科技风' } })
-      expect((res as { isError?: boolean }).isError).toBe(true)
-      const text = (res as { content: Array<{ text?: string }> }).content.map((c) => c.text ?? '').join('')
-      expect(text).toContain('Tool generate_theme not found')
-    })
+  it('lean（含默认与 slim 别名）下被移除的工具不可调用', async () => {
+    for (const raw of [undefined, 'lean', 'slim'] as const) {
+      await withEnv({ STYLEWX_MCP_TOOLSET: raw }, async () => {
+        const { client } = await startClient()
+        const res = await client.callTool({ name: 'generate_theme', arguments: { prompt: '科技风' } })
+        expect((res as { isError?: boolean }).isError).toBe(true)
+        const text = (res as { content: Array<{ text?: string }> }).content.map((c) => c.text ?? '').join('')
+        expect(text).toContain('Tool generate_theme not found')
+      })
+    }
   })
 })
 

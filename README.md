@@ -3,7 +3,7 @@
 <p align="center">
   <picture>
     <source media="(max-width: 700px)" srcset="./docs/assets/banner-640x200.png">
-    <img src="./docs/assets/banner-1280x420.png" alt="stylewx：排版内核，可校验。28 个 MCP 工具 + REST API" width="100%">
+    <img src="./docs/assets/banner-1280x420.png" alt="stylewx：排版内核，可校验。默认 14 个精简 MCP 工具（full 模式 28 个）+ REST API" width="100%">
   </picture>
 </p>
 
@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/@stylewx/mcp-server"><img alt="npm" src="https://img.shields.io/npm/v/@stylewx/mcp-server"></a>
   <img alt="Node" src="https://img.shields.io/badge/Node-%E2%89%A520-3C873A">
   <img alt="pnpm" src="https://img.shields.io/badge/pnpm-%E2%89%A510-F69220">
-  <img alt="MCP tools" src="https://img.shields.io/badge/MCP_%E5%B7%A5%E5%85%B7-23-114cbf">
+  <img alt="MCP tools" src="https://img.shields.io/badge/MCP_%E5%B7%A5%E5%85%B7-14-114cbf">
   <img alt="themes" src="https://img.shields.io/badge/%E4%B8%BB%E9%A2%98-26-114cbf">
 </p>
 
@@ -30,8 +30,8 @@
 
 ## 功能
 
-- **28 个 MCP 工具**：品牌、主题、组件、排版、发布五组原语（见 [MCP 工具](#mcp-工具)），
-  既能一步成稿，也能拆开逐步迭代。
+- **默认 14 个精简 MCP 工具**：覆盖品牌、主题、组件、排版、评审与发布主流程（见 [MCP 工具](#mcp-工具)）；
+  需要完整 28 个工具时设 `STYLEWX_MCP_TOOLSET=full`，详见 [TOOLSET](./apps/mcp-server/TOOLSET.md)。
 - **品牌记忆系统**：品牌档案固化为可复用的排版资产，每次迭代都沉淀，越用越准（见 [品牌记忆系统](#品牌记忆系统)）。
 - **35 个富组件 + 自定义组件**：图片图注 / 多图网格 / 图文卡片 / 自动轮播 / 音乐 / 推荐搜索 / 时间线 / 步骤条 / 对比 /
   引用卡 / 目录 / 提示框 / 进度条 / 封面 / 结尾卡片 / 海报原语（出血屏 / 竖向折叠 / 图上叠字）等，
@@ -41,7 +41,7 @@
   主题的 blocks 可只写关键项，缺省自动补全。
 - **发布前评审** `review_article`：确定性检查版面层级比（含 `screen{title-size}` 这类版面大字）、
   内容组件堆砌、主题独特性，并给出定性评审框架。版式原语不计入堆砌 —— 它们是在搭版面。
-- **设计由 agent 直出**：agent 产出主题 JSON → 校验落盘；`generate_theme`（烧 LLM）只是无 agent 场景的回退。
+- **设计由 agent 直出**：agent 产出主题 JSON → 校验落盘；`generate_theme`（烧 LLM，仅 full）只是无 agent 场景的回退。
 - **微信兼容有据可依**：三档 CSS 白名单经真实草稿 API 实测校准；输出全部内联样式，不依赖
   `<style>` / `<link>` / `class`；动态交互一律用内联 SVG + SMIL（正文禁 JS），读者端真实生效。
 - `core` / `theme` / `validator` 不依赖 DOM 与 Node 独有 API，可独立复用；微信 API 调用集中在 `publisher`。
@@ -51,7 +51,7 @@
 
 ```
 ┌─── Agent（Kimi Code / Claude Code / Cursor / Pi / Codex）───────────┐
-│  28 个 MCP 工具：品牌 · 主题 · 组件 · 排版 · 发布                   │
+│  默认 14 个 MCP 工具（full 28）：品牌 · 主题 · 组件 · 排版 · 发布   │
 └──────────────┬──────────────────────────┬───────────────────────────┘
          MCP (stdio / Streamable HTTP)         REST API (/themes … /drafts)
                │                                │
@@ -118,6 +118,11 @@ MCP 配置示例：
 ```
 
 Windows 下 `command` 改为 `"cmd"`、`args` 改为 `["/c", "npx", "-y", "@stylewx/mcp-server"]`。
+
+**工具集默认值与迁移**：未设置 `STYLEWX_MCP_TOOLSET`、设为 `lean` 或旧别名 `slim` 时，只暴露排版主流程的 14 个工具；
+设 `full` 暴露完整 28 个。此前依赖完整工具集（如 `generate_theme`、`brand_doctor`、`save_component`）的客户端升级后请在
+`env` 中显式加 `"STYLEWX_MCP_TOOLSET": "full"`；非法值启动即报错，不会静默回退。`slim` 继续作为 `lean` 的完全等价别名保留。
+环境变量只影响 MCP 工具注册，REST API、本地编辑器与 CLI 不受影响。说明见 [`apps/mcp-server/TOOLSET.md`](./apps/mcp-server/TOOLSET.md)。
 
 配置文件位置：Claude Desktop 用 `claude_desktop_config.json`；Cursor 用项目根 `.cursor/mcp.json`；
 Kimi Code 用 `~/.kimi/…/mcp.json`；Pi 用 `~/.pi/agent/mcp.json`；Codex 用 `~/.codex/config.toml` 的
@@ -219,7 +224,7 @@ pnpm check:brands        # 体检：真源 ↔ 副本 ↔ brand.md 自动段，�
 pnpm check:brands:fix    # 只修能从真源重算的东西（自动段与副本），不碰 profile.json
 ```
 
-改品牌的事实请改 profile（`brand_save` / `brand_learn`）；直接改 `brand.md` 里的自动段会在下次同步时被覆盖。
+改品牌的事实请改 profile（`brand_save`；需要追加迭代记录时切 `full` 用 `brand_learn`）；直接改 `brand.md` 里的自动段会在下次同步时被覆盖。
 
 ### 打包带走（`.brand`）
 
@@ -251,7 +256,7 @@ brand_list                          先看有没有档案
              ↓ agent 一次性批量问用户，再提炼设计（推导色板 → 写主题 + 专属组件）
            brand_save               固化档案（过 Schema + 微信白名单校验）
   ↓ 排版与发布
-brand_learn                         把本次反馈记进档案（下次 brand_apply 会读到）
+brand_learn（仅 full）               把本次反馈记进档案（下次 brand_apply 会读到）
 ```
 
 **设计由 agent 产出，不烧 MCP 的 LLM**：`brand_interview` 只返回问卷、`brand_save` 只做校验落盘，
@@ -265,14 +270,15 @@ MCP 不要求一次成稿，可以当一组**小原语**用，让 agent 分步�
 ```
 brand_list → brand_apply / brand_interview     先认品牌（无档案则访谈建档）
   ↓ 无档案时：出 3 个不同温度的主题初稿 + 截图 → 用户选
-analyze_article                                判断内容类型/基调
-list_themes → tweak_theme / generate_theme     先定骨架，再微调
+analyze_article（仅 full）                     判断内容类型/基调
+list_themes → tweak_theme / generate_theme     先定骨架，再微调（generate_theme 仅 full）
 list_components                                查可用组件与参数
   ↓ 图文编排：封面 → 每节至少一个视觉锚点（图片/数据条/动效/卡片）→ 结尾卡片
   ↓ 分节推进：写一节 → render_fragment 验证 → 调整 → 写下一节
 render_preview 整篇校验 → review_article 评审 → publish_draft 发草稿箱
   ↓ 交接与积累
-save_article → editorUrl → 人在本地编辑器微调 → brand_learn 记进档案
+save_article → editorUrl → 人在本地编辑器微调
+  └─ 记进品牌迭代记录（brand_learn，仅 full）
 ```
 
 几个原语的分工：`render_fragment` 只渲染一段且默认不返回 HTML，逐段迭代不塞满上下文；
@@ -286,7 +292,9 @@ save_article → editorUrl → 人在本地编辑器微调 → brand_learn 记�
 
 ## MCP 工具
 
-参数以 MCP schema 为准（客户端会自动读到）。
+参数以 MCP schema 为准（客户端会自动读到）。下表是 `full` 模式的全部 28 个工具；
+默认 `lean`（未设置 / `lean` / `slim` 别名）只暴露未标「仅 full」的 14 个主流程工具，
+需要完整能力时显式设 `STYLEWX_MCP_TOOLSET=full`。
 
 **品牌记忆**
 
@@ -296,43 +304,43 @@ save_article → editorUrl → 人在本地编辑器微调 → brand_learn 记�
 | `brand_save` | 固化品牌档案（`profile.json` + `brand.md`）；主题与组件过 Schema + 白名单；`rationale` 必填 |
 | `brand_list` | 列出已有品牌档案（摘要） |
 | `brand_apply` | 加载档案：返回主题 + 品牌宪法 + 专属组件（组件自动同步进渲染库） |
-| `brand_learn` | 追加一条迭代记录（写入 profile 与 brand.md） |
-| `brand_doctor` | 品牌三方一致性体检；`fix: true` 按真源修自动段与派生副本（不碰 profile.json） |
-| `brand_export` | 把品牌打成 `.brand` 文件（zip）；`withSource` 才带 `source/` |
-| `brand_validate` | 校验品牌包（sha256 / 远程 URL / `../` / engine），**不落盘** |
-| `brand_import` | 安装品牌包（`.brand` 或目录）；三条重名规则 + 自动同步副本 |
-| `brand_attach_assets` | 把本机目录里的 logo/封面落进品牌目录，并把 URL 改成包内相对路径 |
-| `brand_delete` | 删除品牌档案目录 |
+| `brand_learn`（仅 full） | 追加一条迭代记录（写入 profile 与 brand.md） |
+| `brand_doctor`（仅 full） | 品牌三方一致性体检；`fix: true` 按真源修自动段与派生副本（不碰 profile.json） |
+| `brand_export`（仅 full） | 把品牌打成 `.brand` 文件（zip）；`withSource` 才带 `source/` |
+| `brand_validate`（仅 full） | 校验品牌包（sha256 / 远程 URL / `../` / engine），**不落盘** |
+| `brand_import`（仅 full） | 安装品牌包（`.brand` 或目录）；三条重名规则 + 自动同步副本 |
+| `brand_attach_assets`（仅 full） | 把本机目录里的 logo/封面落进品牌目录，并把 URL 改成包内相对路径 |
+| `brand_delete`（仅 full） | 删除品牌档案目录 |
 
 **主题**
 
 | Tool | 用途 |
 | --- | --- |
 | `list_themes` | 列出预置 + 已保存主题（含完整 token/block，可直接复用） |
-| `list_saved_themes` | 列出本地已保存的自定义 / AI 主题 |
-| `generate_theme` | LLM 生成主题，内置自检修复循环，失败时降级并标记 `fallback`（无 agent 场景的回退） |
+| `list_saved_themes`（仅 full） | 列出本地已保存的自定义 / AI 主题 |
+| `generate_theme`（仅 full） | LLM 生成主题，内置自检修复循环，失败时降级并标记 `fallback`（无 agent 场景的回退） |
 | `tweak_theme` | 在现有主题上做**确定性微调**（token / Markdown 元素 CSS / 组件部位样式），秒回、不烧 LLM |
 | `save_theme` | 保存主题到本地主题库（过 Schema + 微信白名单校验） |
-| `export_theme` | 导出主题为完整 JSON |
+| `export_theme`（仅 full） | 导出主题为完整 JSON |
 
 **组件与排版**
 
 | Tool | 用途 |
 | --- | --- |
 | `list_components` | 列出全部富组件及其语法与参数（可按类别过滤 / 输出 markdown 速查表） |
-| `analyze_article` | 分析内容类型 / 基调 / 建议主题 / 阅读时长 |
+| `analyze_article`（仅 full） | 分析内容类型 / 基调 / 建议主题 / 阅读时长 |
 | `render_fragment` | 只渲染**一段**，返回组件清单/诊断/校验/截图，默认**不返回 HTML** |
 | `render_preview` | 渲染整篇为内联样式 HTML + 校验报告 + 390px 截图 |
 | `validate_article` | 校验微信兼容性，输出结构化报告 |
 | `review_article` | 发布前评审：版面层级比 / 内容组件堆砌 / 主题独特性 + 定性评审框架 |
-| `save_component` / `delete_component` | 定义 / 删除自定义富组件（模板保存前做微信校验） |
+| `save_component` / `delete_component`（仅 full） | 定义 / 删除自定义富组件（模板保存前做微信校验） |
 
 **发布与交接**
 
 | Tool | 用途 |
 | --- | --- |
 | `publish_draft` | 发布到草稿箱（搬运外链图、上传封面） |
-| `upload_video` | 把本地 MP4 传到素材库并取回 `vid`。**API 上传的视频不能用于图文正文**（见下方「视频」），只适合自定义菜单/自动回复 |
+| `upload_video`（仅 full） | 把本地 MP4 传到素材库并取回 `vid`。**API 上传的视频不能用于图文正文**（见下方「视频」），只适合自定义菜单/自动回复 |
 | `save_article` | 把最终 Markdown 落盘，返回可直接打开的编辑器地址（交接点） |
 
 ### 视频（微信把正文视频卡得很死）
@@ -379,9 +387,10 @@ save_article → editorUrl → 人在本地编辑器微调 → brand_learn 记�
 
 | 变量 | 说明 |
 | --- | --- |
+| `STYLEWX_MCP_TOOLSET` | MCP 工具集：默认 `lean`（未设置 / `lean` / 旧别名 `slim` 均为 14 工具）；`full` 为 28 工具；非法值启动即报错 |
 | `WECHAT_APP_ID` / `WECHAT_APP_SECRET` | 公众号凭据（`publish_draft` 必需） |
 | `WECHAT_API_BASE` | 微信 API 基地址，默认 `https://api.weixin.qq.com` |
-| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | OpenAI 兼容接口（`generate_theme` 与编辑器 AI 优化必需） |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | OpenAI 兼容接口（`generate_theme`（仅 full）与编辑器 AI 优化必需） |
 | `LLM_API_STYLE` | LLM 调用风格，默认 `chat`；opencode go 用 `responses` |
 | `PORT` | REST API 端口，默认 `3001` |
 | `STYLEWX_THEMES_PATH` | 本地主题库，默认 `~/.stylewx/themes.json` |
