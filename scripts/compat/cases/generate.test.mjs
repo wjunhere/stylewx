@@ -58,6 +58,18 @@ describe('compat cases generator (L1)', () => {
       const external = manifest.cases.find((item) => item.id === 'edge-external-assets')
       assert.notEqual(external.staticStatus, 'pass')
 
+      const mix = manifest.cases.find((item) => item.id === 'edge-markdown-mix')
+      assert.notEqual(mix.staticStatus, 'fail')
+      const mixHtml = readFileSync(join(outA, mix.html), 'utf8')
+      assert.ok(!mixHtml.includes('<input'), '任务列表不应输出微信禁用的 <input>')
+      assert.ok(mixHtml.includes('data-swx-task="checked"'), '已勾选任务态丢失')
+      assert.ok(mixHtml.includes('data-swx-task="unchecked"'), '未勾选任务态丢失')
+      const mixReport = JSON.parse(readFileSync(join(outA, 'cases', 'edge-markdown-mix', 'report.json'), 'utf8'))
+      assert.ok(
+        !mixReport.validation.issues.some((issue) => issue.rule === 'no-forbidden-tag'),
+        '任务列表仍触发禁用标签校验错误',
+      )
+
       assert.deepEqual(
         JSON.parse(readFileSync(join(outA, 'manifest.json'), 'utf8')),
         JSON.parse(readFileSync(join(outB, 'manifest.json'), 'utf8')),

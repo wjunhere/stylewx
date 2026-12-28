@@ -110,6 +110,64 @@ export function rehypeDecorationsPlugin(decorations: DecorationRule[] = []) {
   }
 }
 
+/**
+ * GFM 任务列表：remark-gfm 会产出 `<input type="checkbox" disabled>`，但微信会过滤 <input>。
+ * 这里只替换 li.task-list-item 内的任务复选框，换成微信允许的内联 `<span>` 状态标记：
+ * 勾选带 ✓、未勾选留空框，并用 data-swx-task 标明状态；普通列表项完全不动。
+ */
+const TASK_MARKER_STYLE = [
+  'display:inline-block',
+  'box-sizing:border-box',
+  'width:1em',
+  'height:1em',
+  'line-height:1em',
+  'text-align:center',
+  'border:1px solid currentColor',
+  'border-radius:3px',
+  'margin-right:0.35em',
+  'vertical-align:-0.12em',
+  'font-size:0.9em',
+  'font-weight:700',
+].join(';')
+
+function isTaskListItem(node: HastLike): boolean {
+  if (node.type !== 'element' || node.tagName !== 'li') return false
+  const cls = node.properties?.className
+  if (Array.isArray(cls)) return cls.some((value) => value === 'task-list-item')
+  if (typeof cls === 'string') return cls.split(/\s+/).includes('task-list-item')
+  return false
+}
+
+function isCheckboxInput(node: HastLike): boolean {
+  if (node.type !== 'element' || node.tagName !== 'input') return false
+  const type = node.properties?.type
+  return typeof type === 'string' && type.toLowerCase() === 'checkbox'
+}
+
+export function rehypeTaskListPlugin() {
+  return (tree: HastLike): void => {
+    const walk = (node: HastLike, inTaskItem: boolean): void => {
+      const taskItem = node.type === 'element' && node.tagName === 'li' ? isTaskListItem(node) : inTaskItem
+      if (taskItem && isCheckboxInput(node)) {
+        const props = node.properties ?? {}
+        const checked = 'checked' in props && props.checked !== false && props.checked !== 'false'
+        Object.assign(node, {
+          type: 'element',
+          tagName: 'span',
+          properties: {
+            'data-swx-task': checked ? 'checked' : 'unchecked',
+            style: TASK_MARKER_STYLE,
+          },
+          children: checked ? [{ type: 'text', value: '✓' }] : [],
+        })
+        return
+      }
+      if (Array.isArray(node.children)) for (const child of node.children) walk(child, taskItem)
+    }
+    walk(tree, false)
+  }
+}
+
 /** 递归移除所有节点上的 className（去除 language-* 等，避免任何 class 依赖）。 */
 function stripClassNames(node: HastLike): void {
   if (node.properties && 'className' in node.properties) {
@@ -255,6 +313,7 @@ export function renderMarkdownSegment(markdown: string, decorations: DecorationR
     .use(remarkGfm)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(rehypeRaw)
+    .use(rehypeTaskListPlugin)
     .use(rehypeDecorationsPlugin, decorations)
     .use(rehypeRemoveClassPlugin)
     .use(rehypeStringify)
