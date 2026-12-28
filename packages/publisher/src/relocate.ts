@@ -46,6 +46,15 @@ function isWechatImage(src: string): boolean {
   }
 }
 
+/** 上传结果必须是有效的 http(s) 微信图片地址；不能拿 media_id 冒充 URL。 */
+export function requireWechatImageUrl(uploaded: { url?: string }): string {
+  const url = uploaded.url?.trim() ?? ''
+  if (!url || !/^https?:\/\//i.test(url) || !isWechatImage(url)) {
+    throw new Error('上传后未取得微信图片地址。')
+  }
+  return url
+}
+
 interface HastNode {
   type: string
   tagName?: string
@@ -99,17 +108,18 @@ async function uploadRef(
   if (!local && !/^https?:\/\//i.test(src)) throw new Error('无法读取本地图片，请检查文件路径或品牌目录。')
   const { bytes, mimeType } = local ?? (await client.downloadImage(src))
   const uploaded = await client.uploadImage(bytes, guessFilename(src), mimeType)
-  return { url: uploaded.url ?? uploaded.media_id, media_id: uploaded.media_id }
+  return { url: requireWechatImageUrl(uploaded), media_id: uploaded.media_id }
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-type UploadOutcome =
-  | { ok: true; value: { url: string; media_id: string } }
+export type SettledTaskResult<T> =
+  | { ok: true; value: T }
   | { ok: false; error: unknown }
 
+type UploadOutcome = SettledTaskResult<{ url: string; media_id: string }>
 interface ImageRef {
   kind: 'attribute' | 'background'
   node: HastNode
@@ -127,6 +137,33 @@ function resolveConcurrency(value: number | undefined): number {
   return concurrency
 }
 
+/**
+ * 固定队列顺序的有界并发调度器：按输入下标登记结果，单个任务失败不影响其它任务。
+ * 生产图片搬运与离线调度测试共用此实现。
+ */
+export async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  handler: (item: T, index: number) => Promise<R>,
+): Promise<SettledTaskResult<R>[]> {
+  const limit = resolveConcurrency(concurrency)
+  const results = new Array<SettledTaskResult<R>>(items.length)
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (cursor < items.length) {
+      const index = cursor
+      cursor += 1
+      try {
+        results[index] = { ok: true, value: await handler(items[index]!, index) }
+      } catch (error) {
+        results[index] = { ok: false, error }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()))
+  return results
+}
+
 /** 按来源去重后，以固定队列顺序启动最多 `concurrency` 个上传任务。 */
 async function uploadWithLimit(
   sources: string[],
@@ -138,22 +175,7 @@ async function uploadWithLimit(
     const error = new Error('请开启自动上传，或使用微信素材库图片。')
     return sources.map(() => ({ ok: false, error }))
   }
-  const outcomes = new Array<UploadOutcome>(sources.length)
-  let cursor = 0
-  const worker = async (): Promise<void> => {
-    while (cursor < sources.length) {
-      const index = cursor
-      cursor += 1
-      const source = sources[index]!
-      try {
-        outcomes[index] = { ok: true, value: await uploadRef(source, client, options) }
-      } catch (error) {
-        outcomes[index] = { ok: false, error }
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, sources.length) }, () => worker()))
-  return outcomes
+  return runWithConcurrency(sources, concurrency, (source) => uploadRef(source, client, options))
 }
 
 /** 收集行内样式里 `background` / `background-image` 的 `url(...)`（去重，按出现顺序）。 */
@@ -237,13 +259,71 @@ function collectImageRefs(node: HastNode, refs: ImageRef[]): void {
   const style = node.properties['style']
   if (typeof style === 'string') {
     for (const src of backgroundUrls(style)) {
-      refs.push({ kind: 'background', node, tag, source: src.trim(), missing: false })
+      const source = src.trim()
+      if (source) refs.push({ kind: 'background', node, tag, source, missing: false })
     }
   }
 
   if (node.children) {
     for (const child of node.children) collectImageRefs(child, refs)
   }
+}
+
+function parseImageRefs(html: string) {
+  const processor = unified()
+    .use(rehypeParse, { fragment: true })
+    .use(rehypeStringify)
+  const tree = processor.parse(html) as unknown as HastNode
+  const refs: ImageRef[] = []
+  if (tree.children) {
+    for (const child of tree.children) collectImageRefs(child, refs)
+  }
+  return { processor, tree, refs }
+}
+
+function planUploadSources(refs: ImageRef[]): {
+  sources: string[]
+  jobIndexBySource: Map<string, number>
+} {
+  const jobIndexBySource = new Map<string, number>()
+  const sources: string[] = []
+  for (const ref of refs) {
+    if (ref.missing) continue
+    const source = ref.source?.trim() ?? ''
+    if (!source || isWechatImage(source)) continue
+    if (!jobIndexBySource.has(source)) {
+      jobIndexBySource.set(source, sources.length)
+      sources.push(source)
+    }
+  }
+  return { sources, jobIndexBySource }
+}
+
+export interface ImageRelocationPlan {
+  /** 需要上传的来源，按首次出现顺序去重。 */
+  sources: string[]
+  /** 已是微信图床或内联 data URI 的来源（按出现顺序）。 */
+  skipped: string[]
+  /** 缺少地址的图片标签名（按出现顺序）。 */
+  missing: string[]
+}
+
+/** 只做来源规划（解析与去重），不读文件、不发起网络请求。 */
+export function planImageRelocations(html: string): ImageRelocationPlan {
+  const { refs } = parseImageRefs(html)
+  const { sources } = planUploadSources(refs)
+  const skipped: string[] = []
+  const missing: string[] = []
+  for (const ref of refs) {
+    if (ref.missing) {
+      missing.push(ref.tag)
+      continue
+    }
+    const source = ref.source?.trim() ?? ''
+    if (!source) continue
+    if (isWechatImage(source)) skipped.push(source)
+  }
+  return { sources, skipped, missing }
 }
 
 
@@ -289,27 +369,12 @@ export async function relocateExternalImages(
   options: RelocateOptions = {},
 ): Promise<RelocateResult> {
   const concurrency = resolveConcurrency(options.concurrency)
-  const processor = unified()
-    .use(rehypeParse, { fragment: true })
-    .use(rehypeStringify)
-  const tree = processor.parse(html) as unknown as HastNode
+  const { processor, tree, refs } = parseImageRefs(html)
 
   const result: RelocateResult = { html: '', uploaded: [], skipped: [], failed: [] }
-  const refs: ImageRef[] = []
-  if (tree.children) {
-    for (const child of tree.children) collectImageRefs(child, refs)
-  }
 
   // 同一来源只生成一个上传任务；任务按首次出现顺序入队。
-  const jobIndexBySource = new Map<string, number>()
-  const sources: string[] = []
-  for (const ref of refs) {
-    if (ref.missing || !ref.source || isWechatImage(ref.source)) continue
-    if (!jobIndexBySource.has(ref.source)) {
-      jobIndexBySource.set(ref.source, sources.length)
-      sources.push(ref.source)
-    }
-  }
+  const { sources, jobIndexBySource } = planUploadSources(refs)
   const outcomes = sources.length > 0 ? await uploadWithLimit(sources, client, options, concurrency) : []
 
   const mapping = new Map<string, string>()
@@ -323,13 +388,23 @@ export async function relocateExternalImages(
       result.failed.push({ src: ref.tag, reason: '正文图片没有地址。' })
       continue
     }
-    const source = ref.source!
+    const source = ref.source?.trim() ?? ''
+    // 空白背景源不是有效引用（backgroundUrls 已过滤）；这里再兜底避免查不到任务结果。
+    if (!source) continue
     if (isWechatImage(source)) {
       result.skipped.push(source)
       continue
     }
     if (ref.kind === 'background') backgroundNodes.add(ref.node)
-    const outcome = outcomes[jobIndexBySource.get(source)!]!
+    const jobIndex = jobIndexBySource.get(source)
+    const outcome = jobIndex === undefined ? undefined : outcomes[jobIndex]
+    if (!outcome) {
+      if (!failedSeen.has(source)) {
+        failedSeen.add(source)
+        result.failed.push({ src: source, reason: '缺少图片上传结果。' })
+      }
+      continue
+    }
     if (!outcome.ok) {
       if (!failedSeen.has(source)) {
         failedSeen.add(source)
@@ -340,20 +415,7 @@ export async function relocateExternalImages(
     const { url, media_id } = outcome.value
     if (ref.kind === 'background') {
       mapping.set(source, url)
-      if (!uploadedSeen.has(source)) {
-        uploadedSeen.add(source)
-        result.uploaded.push({ original: source, url, media_id })
-      }
-      continue
-    }
-    if (!isWechatImage(url)) {
-      if (!failedSeen.has(source)) {
-        failedSeen.add(source)
-        result.failed.push({ src: source, reason: '上传后未取得微信图片地址。' })
-      }
-      continue
-    }
-    if (!options.checkOnly) {
+    } else if (!options.checkOnly) {
       const properties = ref.node.properties!
       properties[ref.srcKey!] = url
       // SVG <image> 统一用 href（SVG2），避免微信剥离 xlink:href
