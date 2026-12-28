@@ -48,9 +48,10 @@ slim 不包含以下工具，需要这些能力时请切回默认 / `full` 模�
 - `render_preview`、`render_fragment`、`validate_article`、`review_article`、`publish_draft` 保留渲染诊断、微信兼容校验、发布前评审与正文检查。
 - `save_article` 保留路径范围限制、`%file` 字面量占位检测与内容缩水护栏。
 - `publish_draft` 缺少微信凭据时返回明确错误，不静默失败。
-- slim 模式会替换保留工具描述里对 `generate_theme` 的引用，避免把 Agent 指向不存在的工具；`full` 模式工具描述保持原样。
+- slim 模式在工具定义处按模式选择描述文案（含参数描述），保留工具不引用 `generate_theme`；`full` 模式工具描述保持原样。
+- slim 模式把 `invalid_theme` 错误提示统一改为只推荐 `list_themes` / `tweak_theme`，不推荐未注册的 `generate_theme`。
 - 调用 slim 未暴露的工具时，MCP 返回 `Tool ... not found` 错误，不会隐式回退到完整工具集。
-- 精简白名单与实际注册结果不一致时，注册阶段直接抛错；非法环境变量值也在创建 Server 时直接抛错。
+- 非法环境变量值在创建 Server 时直接抛错。
 
 ## 精简收益（2026-12-28 实测）
 

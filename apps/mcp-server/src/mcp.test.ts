@@ -764,6 +764,17 @@ describe('STYLEWX_MCP_TOOLSET（默认 full / 可选 slim）', () => {
           })
           expect((published as { isError?: boolean }).isError).toBe(true)
           expect(parseText(published as never).error.code).toBe('missing_wechat_credential')
+
+          // slim 的服务端错误提示也不能推荐未注册的 generate_theme。
+          for (const [name, args] of [
+            ['render_preview', { markdown: '# 标题\n\n正文。', theme: { name: 'bad-theme' } }],
+            ['save_theme', { theme: { name: 'bad-theme' } }],
+          ] as const) {
+            const failed = parseText((await client.callTool({ name, arguments: args })) as never)
+            expect(failed.error.code).toBe('invalid_theme')
+            expect(failed.error.hint).toContain('list_themes')
+            expect(failed.error.hint).not.toContain('generate_theme')
+          }
         },
       )
     } finally {
