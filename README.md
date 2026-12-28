@@ -25,7 +25,7 @@ stylewx把Markdown排成可发布的微信公众号文章。它提供MCP服务�
 
 ## 功能
 
-- 默认暴露14个精简MCP工具，覆盖品牌、主题、组件、排版、校验、评审、保存与草稿发布主流程；需要完整能力时可切到full模式的28个工具。
+- 默认提供lean精简工具集，需要完整能力时可切换full模式；工具清单与切换方法见下文工具集章节。
 - 内置36套预置主题，支持保存自定义主题与微调；提供图片、卡片、时间线、对比、目录、封面、海报原语等富组件，正文用Markdown继续写作。
 - 品牌档案把定位、色板论证、语气、禁忌、专属组件与迭代记录固化下来，后续文章复用同一套品牌表达。
 - 渲染前与发布前有确定性校验和评审，输出全内联样式HTML，按微信CSS白名单约束动态效果。
@@ -35,23 +35,20 @@ stylewx把Markdown排成可发布的微信公众号文章。它提供MCP服务�
 
 运行MCP服务器只需要Node.js≥20；从源码构建另需pnpm≥10。发布草稿需要公众号AppID和AppSecret；LLM凭据仅在full模式的generate_theme和编辑器AI优化时需要；render_preview截图需要Chromium。
 
-把下面的配置加入你的MCP客户端即可启动默认lean工具集：
+把下面的最小配置加入你的MCP客户端即可运行，默认不需要任何环境变量：
 
 ```json
 {
   "mcpServers": {
     "stylewx": {
       "command": "npx",
-      "args": ["-y", "@stylewx/mcp-server"],
-      "env": {
-        "STYLEWX_MCP_TOOLSET": "lean",
-        "WECHAT_APP_ID": "你的公众号AppID",
-        "WECHAT_APP_SECRET": "你的公众号AppSecret"
-      }
+      "args": ["-y", "@stylewx/mcp-server"]
     }
   }
 }
 ```
+
+默认lean工具集自包含本改动的版本起生效；npm上尚未包含该改动的旧版本不保证支持该默认值或工具集切换。
 
 Windows的CMD使用下面的命令字段：
 
@@ -62,7 +59,7 @@ args = ["/c", "npx", "-y", "@stylewx/mcp-server"]
 
 配置文件位置：Claude Desktop用claude_desktop_config.json，Cursor用项目根.cursor/mcp.json，Pi用~/.pi/agent/mcp.json，Codex用~/.codex/config.toml，Kimi Code用~/.kimi目录下的mcp.json。完整示例见[examples/mcp.json](./examples/mcp.json)与[examples/mcp-http.json](./examples/mcp-http.json)。
 
-需要本地编辑器截图功能时，安装Chromium：
+下面安装Chromium的命令仅适用于源码工作区；通过npx使用时请另行准备Playwright Chromium：
 
 ```bash
 pnpm --filter @stylewx/preview exec playwright install chromium
@@ -70,18 +67,20 @@ pnpm --filter @stylewx/preview exec playwright install chromium
 
 ## 首次排版示例
 
-在已接入stylewx MCP的Agent里，让它按下面的顺序调用工具即可完成一篇最小文章；tech-minimal是预置主题，实际排版可以先看品牌档案再选主题和组件。参数名以客户端读取的MCP schema为准。
+接入后可以直接调用render_fragment做一次不需要凭据、不生成截图的排版请求；tech-minimal是预置主题，主题可用list_themes查看，组件参数可用list_components查询。
 
-```text
-list_themes
-list_components
-render_fragment { markdown: ":::card{title=\"核心结论\"}\n正文\n:::", theme: "tech-minimal", includeScreenshot: false }
-render_preview { markdown: "# 标题\n\n正文。", theme: "tech-minimal" }
-save_article { markdown: "# 标题\n\n正文。", title: "标题", theme: "tech-minimal" }
-publish_draft { title: "标题", markdown: "# 标题\n\n正文。", theme: "tech-minimal" }
+```json
+{
+  "name": "render_fragment",
+  "arguments": {
+    "markdown": ":::card{title=\"核心结论\"}\n正文\n:::",
+    "theme": "tech-minimal",
+    "includeScreenshot": false
+  }
+}
 ```
 
-发布前可调用review_article做层级、组件堆砌与主题独特性评审。save_article把Markdown写入文章目录并返回editorUrl，publish_draft只写入草稿箱。完整组件示例见[component-showcase.md](./examples/component-showcase.md)与[poster-layout.md](./examples/poster-layout.md)。
+这是MCP工具调用的name与arguments，任何已接入的客户端都可直接发送；需要落盘交接时再用save_article，发布见下文可选章节。完整组件示例见[component-showcase.md](./examples/component-showcase.md)与[poster-layout.md](./examples/poster-layout.md)。
 
 ## 工具集：默认lean、兼容slim、显式full
 
@@ -91,7 +90,7 @@ publish_draft { title: "标题", markdown: "# 标题\n\n正文。", theme: "tech
 | full | 完整28个工具 | 显式启用全部工具 |
 | 其他值 | 启动即报错 | 不做静默回退 |
 
-默认lean覆盖品牌识别、主题与组件选择、片段与整篇渲染、校验、评审、保存和发布主流程。generate_theme、analyze_article、brand_learn、brand_doctor、save_component、upload_video等完整工具只在full模式提供。需要完整工具集时，在MCP配置的env中设置STYLEWX_MCP_TOOLSET为full：
+默认lean覆盖品牌识别、主题与组件选择、片段与整篇渲染、校验、评审、保存和发布主流程；generate_theme、analyze_article、brand_learn、brand_doctor、save_component、upload_video等只在full模式提供。依赖完整28工具的旧客户端请在MCP配置的env中设置STYLEWX_MCP_TOOLSET为full；已在用slim的配置继续有效。该变量只影响MCP工具注册，REST接口、本地编辑器和CLI不受影响；工具清单、校验说明、迁移步骤与token对比见[TOOLSET](./apps/mcp-server/TOOLSET.md)。
 
 ```json
 {
@@ -100,8 +99,6 @@ publish_draft { title: "标题", markdown: "# 标题\n\n正文。", theme: "tech
   }
 }
 ```
-
-此前依赖完整28工具的客户端升级后请显式设为full；已在用slim的配置可继续使用。该变量只影响MCP工具注册，REST接口、本地编辑器和CLI不受影响。lean工具清单、校验说明、迁移步骤与token对比见[TOOLSET](./apps/mcp-server/TOOLSET.md)。
 
 ## 本地编辑器与REST接口
 
@@ -113,7 +110,21 @@ npx @stylewx/mcp-server --transport http --port 3777
 
 打开http://localhost:3777/editor即可编辑Markdown、插入富组件、切换与保存主题、查看390px实时预览、导入或导出文件以及发布草稿；MCP端点位于http://localhost:3777/mcp。文件读写受STYLEWX_ARTICLES_DIR限制；若新内容不足原文件的25%，保存会拒绝覆盖原稿。REST接口与MCP复用同一套service层，说明见[apps/api/README.md](./apps/api/README.md)。
 
-## 草稿发布注意事项
+## 可选：发布草稿与注意事项
+
+发布是可选项；不发布也可以只用排版、校验、保存与编辑器交接。publish_draft需要WECHAT_APP_ID与WECHAT_APP_SECRET，缺少凭据会返回明确错误；正文没有图片时必须提供coverImage，否则会返回缺少封面错误，不会自动生成封面或发布：
+
+```json
+{
+  "name": "publish_draft",
+  "arguments": {
+    "title": "标题",
+    "markdown": "# 标题\n\n正文。",
+    "theme": "tech-minimal",
+    "coverImage": "https://example.com/cover.jpg"
+  }
+}
+```
 
 - 只发布到公众号草稿箱draft/add，不提供群发；发布后仍需在公众号后台人工确认。
 - publish_draft走微信API，草稿可能不被后台编辑器认领，人不方便修改。给人编辑或交接的稿子请在源码仓库使用浏览器登录态脚本，并先准备专用Chrome profile扫码登录公众号后台：
@@ -124,7 +135,7 @@ node apps/mcp-server/scripts/publish-via-browser.mjs article.md --theme business
 
 - 微信API要求调用方IP在公众号IP白名单内；出口IP不固定时使用浏览器通道或固定出口代理。浏览器通道的选型、安全约束与实测见[publishing.md](./docs/design/publishing.md)。
 - API上传的视频不能用于图文正文，upload_video只适合自定义菜单与自动回复；正文视频需要在公众号编辑器中手动插入，可用:::video占位后在发布前删除占位块。
-- 不要删除不是自己创建的草稿；修改已有草稿前先保存原稿。缺少微信或LLM凭据时，工具会返回明确错误，不会静默失败。
+- 不要删除不是自己创建的草稿；修改已有草稿前先保存原稿。
 
 ## 品牌与组件
 
@@ -136,7 +147,7 @@ node apps/mcp-server/scripts/publish-via-browser.mjs article.md --theme business
 
 | 变量 | 用途 |
 | --- | --- |
-| STYLEWX_MCP_TOOLSET | MCP工具集：未设置、lean或slim为14个工具（默认）；full为28个工具；非法值启动即报错 |
+| STYLEWX_MCP_TOOLSET | MCP工具集，取值与切换见上文工具集章节 |
 | WECHAT_APP_ID、WECHAT_APP_SECRET | 公众号凭据，publish_draft必需 |
 | WECHAT_API_BASE | 微信API基地址，默认https://api.weixin.qq.com |
 | LLM_BASE_URL、LLM_API_KEY、LLM_MODEL、LLM_API_STYLE | OpenAI兼容接口；full的generate_theme与编辑器AI优化需要；LLM_API_STYLE默认chat，opencode go用responses |
