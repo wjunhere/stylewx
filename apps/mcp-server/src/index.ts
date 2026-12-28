@@ -7,18 +7,21 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, resolve, dirname, join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
+import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createMcpServer } from './server.js'
 import { handleEditorPalette } from './editor-palette.js'
 import {
   loadLlmConfigFromEnv,
   LlmClient,
-  listThemes,
-  listSavedThemes,
-  renderPreview,
+  listThemesWithOrigin,
+  renderEditorPreview,
+  importHtmlToMarkdown,
+  storeUploadedImage,
+  renderCoverImage,
+  themeCoverPalette,
+  loadArticleFile,
   publishDraft,
   generateTheme,
   saveTheme,
@@ -27,17 +30,11 @@ import {
   resolveTheme,
   optimizeArticle,
   asServiceError,
-  articlesRoot,
-  isInside,
   listSavedComponents,
   deleteUserComponent,
   renderComponentPreviews,
-  withPlaceholderImages,
-  saveImageAsset,
   readImageAssetByUrl,
-  resolveLocalImage,
   renderThemePreviews,
-  parseFrontMatter,
   saveArticle,
   listDir,
   makeDir,
@@ -45,13 +42,11 @@ import {
   brandOverview,
   brandApply,
   attachBrandAssets,
-  installBrand,
-  packBrand,
-  validateBundle,
+  installBrandBytes,
+  packBrandBytes,
+  validateBundleBytes,
 } from '@stylewx/service'
-import { renderCoverPng, prepareImage } from '@stylewx/preview'
 import { loadConfigFromEnv, WeChatClient } from '@stylewx/publisher'
-import { htmlToMarkdown, buildPalette } from '@stylewx/components'
 import type { ToolDeps } from './tools.js'
 
 interface CliOptions {
@@ -135,44 +130,30 @@ async function handleEditorApi(
 ): Promise<void> {
   try {
     if (path === '/editor/api/themes' && req.method === 'GET') {
-      const savedNames = new Set(listSavedThemes().themes.map((t) => t.name))
-      const themes = listThemes().themes.map((t) => ({ ...t, origin: savedNames.has(t.name) ? 'saved' : 'preset' }))
-      return sendJson(res, { themes })
+      return sendJson(res, listThemesWithOrigin())
     }
 
     if (path === '/editor/api/render' && req.method === 'POST') {
       const b = await readJsonBody(req)
-      const markdown = typeof b.markdown === 'string' ? b.markdown : ''
-      if (!markdown) return sendErr(res, { code: 'missing_content', message: '缺少 markdown 正文。', hint: '请提供 markdown 字段。' })
-      const theme = resolveTheme(b.theme ?? 'magazine')
-      // 编辑器用轻量渲染：跳过 Chromium 截图（每次键入都截会很贵），仅返回 HTML + 校验
-      // placeholders=true 仅给组件库的实时预览用：把示例里的 example.com 占位图换成内联 SVG，
-      // 否则改个参数重渲染就变成一张裂图。用户自己的正文绝不能走这条分支。
-      const source = b.placeholders === true ? withPlaceholderImages(markdown) : markdown
-      const r = await renderPreview(source, theme, { includeScreenshot: false })
-      return sendJson(res, {
-        html: r.html,
-        validation: r.validation,
-        theme: r.theme,
-        diagnostics: r.diagnostics ?? [],
-      })
+      try {
+        const r = await renderEditorPreview({
+          markdown: typeof b.markdown === 'string' ? b.markdown : '',
+          theme: b.theme,
+          placeholders: b.placeholders === true,
+        })
+        return sendJson(res, r)
+      } catch (error) {
+        return respondErrorOrSend(res, error)
+      }
     }
 
     if (path === '/editor/api/import-html' && req.method === 'POST') {
       const b = await readJsonBody(req)
-      const html = typeof b.html === 'string' ? b.html : ''
-      if (!html.trim()) {
-        return sendErr(res, { code: 'missing_content', message: '缺少 html 内容。', hint: '请提供 html 字段（完整文档或片段均可）。' })
-      }
       try {
-        const result = htmlToMarkdown(html)
+        const result = importHtmlToMarkdown(typeof b.html === 'string' ? b.html : '')
         return sendJson(res, result)
       } catch (error) {
-        return sendErr(res, {
-          code: 'import_failed',
-          message: `HTML 解析失败：${error instanceof Error ? error.message : String(error)}`,
-          hint: '请确认导入的是 stylewx 渲染的 HTML（或标准 HTML 片段）。',
-        })
+        return respondErrorOrSend(res, error)
       }
     }
 
@@ -257,19 +238,14 @@ async function handleEditorApi(
         return sendErr(res, { code: 'missing_name', message: '缺少品牌名 name。', hint: '请提供要导出的品牌档案 ID。' })
       }
       try {
-        // 包的落盘位置由服务端定（临时目录），字节直接回给浏览器下载
-        const tmpDir = mkdtempSync(join(tmpdir(), 'stylewx-brand-export-'))
-        const packed = packBrand(name, {
-          out: tmpDir,
+        const packed = packBrandBytes(name, {
           version: typeof b.version === 'string' ? b.version : undefined,
           withSource: b.withSource === true,
         })
-        const bytes = readFileSync(packed.path)
-        rmSync(tmpDir, { recursive: true, force: true })
         return sendJson(res, {
-          fileName: basename(packed.path),
-          bytes: bytes.length,
-          data: bytes.toString('base64'),
+          fileName: packed.fileName,
+          bytes: packed.bytes.length,
+          data: Buffer.from(packed.bytes).toString('base64'),
           manifest: packed.manifest,
           // 自包含预检结果（游离组件）：导出的包要发给别人，必须让人看到「装到别处会坏」
           warnings: packed.warnings,
@@ -287,21 +263,17 @@ async function handleEditorApi(
       if (!data) {
         return sendErr(res, { code: 'missing_content', message: '缺少包内容。', hint: '请通过选择 .brand 文件导入。' })
       }
-      // 落到临时文件再走 service（service 只收路径；也顺便让 pack/install 两条路径完全一致）
-      const tmpDir = mkdtempSync(join(tmpdir(), 'stylewx-brand-import-'))
-      const tmpFile = join(tmpDir, basename(fileName).replace(/[^A-Za-z0-9._-]/g, '_'))
       try {
-        writeFileSync(tmpFile, Buffer.from(data, 'base64'))
-        if (path.endsWith('/validate')) return sendJson(res, validateBundle(tmpFile))
-        const result = installBrand(tmpFile, {
+        const bytes = new Uint8Array(Buffer.from(data, 'base64'))
+        if (path.endsWith('/validate')) return sendJson(res, validateBundleBytes(bytes, fileName))
+        const result = installBrandBytes(bytes, {
+          fileName,
           as: typeof b.as === 'string' && b.as.trim() ? b.as.trim() : undefined,
           forceNew: b.forceNew === true,
         })
         return sendJson(res, result, 201)
       } catch (error) {
         return respondErrorOrSend(res, error)
-      } finally {
-        rmSync(tmpDir, { recursive: true, force: true })
       }
     }
 
@@ -334,33 +306,10 @@ async function handleEditorApi(
     }
     if (path === '/editor/api/load-file' && req.method === 'GET') {
       const url = new URL(req.url ?? '/', 'http://localhost')
-      const requested = url.searchParams.get('file') ?? ''
-      if (!requested) {
-        return sendErr(res, { code: 'missing_path', message: '缺少 file 参数。', hint: '用法：/editor/api/load-file?file=<绝对路径>' })
-      }
-      const target = resolve(requested)
-      const root = articlesRoot()
-      if (!isInside(root, target)) {
-        return sendErr(res, { code: 'path_not_allowed', message: `只能读取文章根目录内的文件：${root}`, hint: '可用环境变量 STYLEWX_ARTICLES_DIR 调整根目录。' })
-      }
       try {
-        const stat = statSync(target)
-        if (!stat.isFile()) throw new Error('不是普通文件')
-        if (stat.size > 4 * 1024 * 1024) {
-          return sendErr(res, { code: 'file_too_large', message: '文件超过 4MB。', hint: '请选择更小的 Markdown 文件。' })
-        }
-        const raw = readFileSync(target, 'utf8')
-        // .md 可能自带 front-matter（title / theme）。正文返回给编辑器前必须剥掉，
-        // 否则 `---` 会被 Markdown 当成分割线渲染出来。
-        const { meta, body } = parseFrontMatter(raw)
-        const title = meta.title || (/^#\s+(.+)$/m.exec(body)?.[1] ?? '').trim()
-        return sendJson(res, { path: target, markdown: body, title, theme: meta.theme })
+        return sendJson(res, loadArticleFile(url.searchParams.get('file') ?? ''))
       } catch (error) {
-        return sendErr(res, {
-          code: 'load_failed',
-          message: `读取失败：${error instanceof Error ? error.message : String(error)}`,
-          hint: '请确认路径存在、是文件且可读。',
-        })
+        return respondErrorOrSend(res, error)
       }
     }
     if (path === '/editor/api/validate' && req.method === 'POST') {
@@ -376,19 +325,15 @@ async function handleEditorApi(
           prompt: typeof b.prompt === 'string' ? b.prompt : undefined,
           article: typeof b.article === 'string' ? b.article : undefined,
           baseTheme: typeof b.baseTheme === 'string' ? b.baseTheme : undefined,
+          save: b.save === true,
         },
         deps.llm,
       )
-      let saved = false
-      if (b.save && result.theme) {
-        saveTheme(result.theme)
-        saved = true
-      }
       return sendJson(res, {
         theme: result.theme ? { ...result.theme, origin: 'saved' } : undefined,
         fallback: result.fallback,
         repairAttempts: result.repairAttempts,
-        saved,
+        saved: result.saved === true,
         analysis: result.analysis,
         previewPng: result.previewPng ? result.previewPng.toString('base64') : undefined,
       })
@@ -457,9 +402,8 @@ async function handleEditorApi(
     if (path === '/editor/api/publish' && req.method === 'POST') {
       if (!deps.wechat) return sendErr(res, { code: 'missing_wechat_credential', message: '需要微信凭据。', hint: '请配置 WECHAT_APP_ID / WECHAT_APP_SECRET 后重启服务。' })
       const b = await readJsonBody(req)
-      const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : ''
+      const title = typeof b.title === 'string' ? b.title.trim() : ''
       const markdown = typeof b.markdown === 'string' ? b.markdown : ''
-      if (!title) return sendErr(res, { code: 'missing_title', message: '缺少标题。', hint: '请提供 title。' })
       // 主题现在收完整对象（排版设置面板会改 token），不再退化到预置名
       const theme = resolveTheme(b.theme ?? 'magazine')
       // 封面：优先本地上传的原始字节（base64），否则用 URL
@@ -476,14 +420,10 @@ async function handleEditorApi(
         author: typeof b.author === 'string' ? b.author : undefined,
         relocate: b.relocate !== false,
         // 无封面图时用主题色生成渐变封面，避免默认暖棕跟正文撞色。
-        coverPalette: (() => {
-          const palette = buildPalette(theme.tokens)
-          return { top: palette.primaryStrong, bottom: palette.primarySoft }
-        })(),
-        // 正文里的本地图片：本服务的资产 URL、file://、绝对路径、品牌包内相对路径。
-        // 解析逻辑统一在 @stylewx/service（resolveLocalImage）—— 在这里再写一份必漂。
-        // 相对路径以 `brand` 为基准（编辑器应用品牌时会带上，见 editor.html 的 activeBrand）。
-        resolveLocal: (src: string) => resolveLocalImage(src, typeof b.brand === 'string' && b.brand ? { brand: b.brand } : undefined),
+        coverPalette: themeCoverPalette(theme),
+        // 正文与封面的本地图片（资产 URL / file:// / 绝对路径 / 品牌包内相对路径）
+        // 统一由 service 解析，相对路径以 `brand` 为基准。
+        brand: typeof b.brand === 'string' && b.brand ? b.brand : undefined,
       })
       if ('error' in result) return sendErr(res, result.error)
       return sendJson(res, { media_id: result.media_id, uploadedImages: result.uploadedImages, coverMediaId: result.coverMediaId })
@@ -497,29 +437,10 @@ async function handleEditorApi(
       if (!data) return sendErr(res, { code: 'missing_content', message: '缺少图片内容。', hint: '请提供 base64 的 data 字段。' })
       try {
         const raw = new Uint8Array(Buffer.from(data, 'base64'))
-        // 体积超预算才动手；GIF 与不超预算的图一字节不动（像素优先，见 prepareImage 注释）
-        const prepared = await prepareImage(raw, mime, { maxBytes: 900 * 1024 })
-        const saved = saveImageAsset(prepared.bytes, prepared.mimeType)
-        // 原图体积必须以**上传进来的字节**为准：用压缩后的字节算，会得出「707KB → 707KB」这种假提示
-        const rawBytes = typeof b.rawBytes === 'number' && b.rawBytes > 0 ? b.rawBytes : raw.length
-        const kb = (v: number) => `${Math.round(v / 1024)}KB`
-        const dims = prepared.width ? `（${prepared.width}×${prepared.height}）` : ''
-        return sendJson(res, {
-          url: saved.urlPath,
-          bytes: saved.bytes,
-          width: prepared.width,
-          height: prepared.height,
-          changed: prepared.changed,
-          // 布尔值必须透传：调用方要据它们分支，不能让他去解析 note 里的中文
-          overBudget: prepared.overBudget,
-          fellBack: prepared.fellBack,
-          ...(prepared.jpegQuality ? { jpegQuality: prepared.jpegQuality } : {}),
-          note: prepared.changed
-            ? `${prepared.overBudget ? '仍超预算，已压到可用最小' : '已压缩'}：${kb(rawBytes)} → ${kb(saved.bytes)}${dims}`
-            : prepared.fellBack
-              ? `原图 ${kb(rawBytes)} 超过 900KB 预算，但压缩后反而更大，已保留原图（像素优先）`
-              : '',
+        const result = await storeUploadedImage(raw, mime, {
+          rawBytes: typeof b.rawBytes === 'number' ? b.rawBytes : undefined,
         })
+        return sendJson(res, result)
       } catch (error) {
         return respondErrorOrSend(res, error)
       }
@@ -547,15 +468,13 @@ async function handleEditorApi(
     if (path === '/editor/api/cover' && req.method === 'POST') {
       const b = await readJsonBody(req)
       try {
-        const theme = resolveTheme(b.theme ?? 'magazine')
-        const palette = buildPalette(theme.tokens)
-        const r = await renderCoverPng({
-          title: typeof b.title === 'string' && b.title.trim() ? b.title : '未命名文章',
+        const r = await renderCoverImage({
+          title: typeof b.title === 'string' ? b.title : undefined,
           brand: typeof b.brand === 'string' ? b.brand : undefined,
           meta: typeof b.meta === 'string' ? b.meta : undefined,
-          primary: palette.primary,
+          theme: b.theme,
         })
-        return sendJson(res, { data: r.png.toString('base64'), mime: 'image/png' })
+        return sendJson(res, { data: r.png.toString('base64'), mime: r.mime })
       } catch (error) {
         return respondErrorOrSend(res, error)
       }

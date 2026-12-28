@@ -6,6 +6,7 @@ import type { PublishParams, PublishResult } from '@stylewx/publisher'
 import type { WeChatClient } from '@stylewx/publisher'
 import { asServiceError, serviceError } from './errors.js'
 import type { ServiceError } from './errors.js'
+import { resolveLocalImage } from './local-image.js'
 import { renderPreview } from './render.js'
 import { resolveTheme } from './themes.js'
 
@@ -42,13 +43,30 @@ export async function prepareDraftContent({ content, markdown, theme }: DraftSou
   return content
 }
 
+export interface PublishDraftParams extends Omit<PublishParams, 'content'> {
+  content?: string
+  markdown?: string
+  theme?: unknown
+  /**
+   * 相对路径图片（如品牌包内 `assets/cover.png`）的解析基准品牌名。
+   * 传了 brand 且调用方未自带 resolveLocal 时，service 统一走 resolveLocalImage，
+   * 入口不再各写一份 `(src) => resolveLocalImage(src, ...)`。
+   */
+  brand?: string
+}
+
 export async function publishDraft(
   wechat: WeChatClient,
-  params: Omit<PublishParams, 'content'> & DraftSource,
+  params: PublishDraftParams,
 ): Promise<PublishResult | ServiceError> {
   try {
-    const content = await prepareDraftContent(params)
-    return await publisherPublishDraft(wechat, { ...params, content })
+    if (typeof params.title !== 'string' || !params.title.trim()) {
+      throw serviceError('missing_title', '缺少标题。', '请提供 title。')
+    }
+    const { brand, resolveLocal, ...rest } = params
+    const content = await prepareDraftContent(rest)
+    const resolver = resolveLocal ?? ((src: string) => resolveLocalImage(src, brand ? { brand } : undefined))
+    return await publisherPublishDraft(wechat, { ...rest, content, resolveLocal: resolver })
   } catch (error) {
     if (error instanceof DraftImageError) {
       return serviceError('draft_image_failed', error.message, '请检查正文图片和图床设置后重试。')

@@ -188,14 +188,22 @@ function sortedEntries(map: Map<string, Uint8Array>): Array<[string, Uint8Array]
   return [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
 }
 
-/**
- * 把品牌目录打成 `.brand`。
- *
- * 资产规则：只有品牌目录 `assets/` 下的文件进包（那是身份位图）；
- * `logo` / `coverImage` 必须是包内相对路径或内联 `data:`，**远程 URL 一律拒绝** ——
- * 否则一个包就能让导入方去请求任意地址。微信素材库的 CDN 链接请记 `.published.json`。
- */
-export function packBrand(name: string, opts: PackOptions = {}): PackResult {
+/** 品牌包的内存形态：zip 字节 + 默认文件名 / 清单 / 自包含告警。 */
+export interface PackBytesResult {
+  /** 默认文件名 `<name>-<version>.brand`。 */
+  fileName: string
+  /** 完整 zip 字节（不落盘，供 HTTP base64 下载等场景）。 */
+  bytes: Uint8Array
+  manifest: BundleManifest
+  warnings: string[]
+}
+
+/** 打成内存里的 zip 字节：编辑器「导出品牌包」直接回传浏览器，不必经临时文件。 */
+export function packBrandBytes(name: string, opts: Omit<PackOptions, 'out'> = {}): PackBytesResult {
+  return buildBrandBundle(name, opts)
+}
+
+function buildBrandBundle(name: string, opts: PackOptions): PackBytesResult {
   const profile = readBrandProfile(name, opts)
   const paths = brandPaths(name, opts)
   if (!existsSync(paths.dir)) {
@@ -300,14 +308,25 @@ export function packBrand(name: string, opts: PackOptions = {}): PackResult {
   const zippable: Record<string, [Uint8Array, { mtime: Date }]> = {}
   for (const [path, bytes] of sortedEntries(files)) zippable[path] = [bytes, { mtime }]
   const zip = zipSync(zippable as never, { level: 6 })
+  return { fileName: `${name}-${version}${BUNDLE_EXT}`, bytes: zip, manifest, warnings }
+}
 
+/**
+ * 把品牌目录打成 `.brand` 文件并落盘。
+ *
+ * 资产规则：只有品牌目录 `assets/` 下的文件进包（那是身份位图）；
+ * `logo` / `coverImage` 必须是包内相对路径或内联 `data:`，**远程 URL 一律拒绝** ——
+ * 否则一个包就能让导入方去请求任意地址。微信素材库的 CDN 链接请记 `.published.json`。
+ */
+export function packBrand(name: string, opts: PackOptions = {}): PackResult {
+  const bundle = buildBrandBundle(name, opts)
   const outIsDir = opts.out ? (existsSync(opts.out) ? statSync(opts.out).isDirectory() : extname(opts.out) === '') : true
   const outDir = opts.out ? (outIsDir ? opts.out : dirname(opts.out)) : process.cwd()
-  const outName = opts.out && !outIsDir ? basename(opts.out) : `${name}-${version}${BUNDLE_EXT}`
+  const outName = opts.out && !outIsDir ? basename(opts.out) : bundle.fileName
   const outPath = resolve(outDir, outName)
   mkdirSync(dirname(outPath), { recursive: true })
-  writeFileSync(outPath, zip)
-  return { path: outPath, bytes: zip.length, manifest, warnings }
+  writeFileSync(outPath, bundle.bytes)
+  return { path: outPath, bytes: bundle.bytes.length, manifest: bundle.manifest, warnings: bundle.warnings }
 }
 
 /** 默认版本：用 `updatedAt` 的 UTC 日期（`2026.10.12`）。 */
@@ -355,36 +374,10 @@ function errorMessage(error: unknown): string {
  * 这样「同一台机器上另有品牌目录」与「手里拿到一个 .brand」走完全同一条校验/安装路径，
  * 不需要为目录另写一份分支。
  */
-export function loadBundle(source: string): LoadedBundle {
-  if (!existsSync(source)) {
-    throw serviceError('bundle_not_found', `找不到品牌包：${source}`, '路径可以是 `.brand` 文件，也可以是品牌目录。')
-  }
-  const raw = new Map<string, Uint8Array>()
-  const isDir = statSync(source).isDirectory()
-  if (isDir) {
-    for (const [rel, abs] of walk(source)) raw.set(rel, new Uint8Array(readFileSync(abs)))
-  } else {
-    const bytes = new Uint8Array(readFileSync(source))
-    let unzipped: Record<string, Uint8Array>
-    try {
-      unzipped = unzipSync(bytes)
-    } catch (error) {
-      throw serviceError(
-        'invalid_bundle',
-        `${basename(source)} 不是有效的 zip 容器：${errorMessage(error)}`,
-        '`.brand` 是 zip（用系统解压工具能打开）。若这是别的文件，改名不解决问题 —— 判据是 manifest.json。',
-      )
-    }
-    for (const [path, data] of Object.entries(unzipped)) raw.set(path.replace(/\\/g, '/'), data)
-  }
-
+function loadedFromRaw(raw: Map<string, Uint8Array>, source: string): LoadedBundle {
   for (const path of raw.keys()) assertSafeRelativePath(path)
-
   const manifestRaw = raw.get('manifest.json')
   const manifest = manifestRaw ? parseManifest(manifestRaw) : synthesizeManifest(raw, source)
-  if (!manifestRaw) {
-    // 目录形态：现算的 manifest 只用于本次校验，不写回目录（目录是人的工作区，不塞派生文件）
-  }
   const brandRaw = raw.get('brand.json') ?? raw.get('profile.json')
   if (!brandRaw) {
     throw serviceError(
@@ -396,6 +389,34 @@ export function loadBundle(source: string): LoadedBundle {
   const profile = JSON.parse(strFromU8(brandRaw)) as BrandProfile
   const docRaw = raw.get('brand.md')
   return { manifest, profile, doc: docRaw ? strFromU8(docRaw) : '', raw }
+}
+
+function loadBundleBytes(bytes: Uint8Array, label: string): LoadedBundle {
+  let unzipped: Record<string, Uint8Array>
+  try {
+    unzipped = unzipSync(bytes)
+  } catch (error) {
+    throw serviceError(
+      'invalid_bundle',
+      `${label} 不是有效的 zip 容器：${errorMessage(error)}`,
+      '`.brand` 是 zip（用系统解压工具能打开）。若这是别的文件，改名不解决问题 —— 判据是 manifest.json。',
+    )
+  }
+  const raw = new Map<string, Uint8Array>()
+  for (const [path, data] of Object.entries(unzipped)) raw.set(path.replace(/\\/g, '/'), data)
+  return loadedFromRaw(raw, label)
+}
+
+export function loadBundle(source: string): LoadedBundle {
+  if (!existsSync(source)) {
+    throw serviceError('bundle_not_found', `找不到品牌包：${source}`, '路径可以是 `.brand` 文件，也可以是品牌目录。')
+  }
+  if (statSync(source).isDirectory()) {
+    const raw = new Map<string, Uint8Array>()
+    for (const [rel, abs] of walk(source)) raw.set(rel, new Uint8Array(readFileSync(abs)))
+    return loadedFromRaw(raw, source)
+  }
+  return loadBundleBytes(new Uint8Array(readFileSync(source)), basename(source))
 }
 
 /** 解 manifest 并验判据（kind / formatVersion / engine）。 */
@@ -469,10 +490,10 @@ function synthesizeManifest(raw: Map<string, Uint8Array>, source: string): Bundl
  * 四件事：容器能否解开（含 engine/kind/formatVersion 判据）、每个文件的 sha256 是否对得上、
  * 资产路径是否安全（相对路径 + 不指向远程）、组件名与 brand.md 标记是否合法。
  */
-export function validateBundle(source: string): BundleValidation {
+function validateLoaded(load: () => LoadedBundle): BundleValidation {
   let loaded: LoadedBundle
   try {
-    loaded = loadBundle(source)
+    loaded = load()
   } catch (error) {
     return { ok: false, files: [], issues: [errorMessage(error)], warnings: [] }
   }
@@ -541,6 +562,15 @@ export function validateBundle(source: string): BundleValidation {
   return { ok: issues.length === 0, manifest, profile, files, issues, warnings }
 }
 
+export function validateBundle(source: string): BundleValidation {
+  return validateLoaded(() => loadBundle(source))
+}
+
+/** 校验内存里的 .brand 字节（编辑器从浏览器上传的 base64 包，不必先落临时文件）。 */
+export function validateBundleBytes(bytes: Uint8Array, label = 'brand.brand'): BundleValidation {
+  return validateLoaded(() => loadBundleBytes(bytes, label))
+}
+
 // ---------------------------------------------------------------------------
 // 安装：三条重名规则（重点是幂等）
 // ---------------------------------------------------------------------------
@@ -550,6 +580,11 @@ export interface InstallOptions extends BrandStoreOptions {
   as?: string
   /** 同名且同源时不升级、改用新名字安装。 */
   forceNew?: boolean
+}
+
+export interface InstallBytesOptions extends InstallOptions {
+  /** 展示用的文件名（错误信息里用）；缺省 brand.brand。 */
+  fileName?: string
 }
 
 export interface InstallResult {
@@ -606,8 +641,7 @@ export function writePublishedAssets(name: string, assets: Record<string, string
  * 3. **同一品牌再次导入 = 升级**：按 `name` + `origin` 认亲，原地替换、不追加后缀。
  *    没有这条，反复导入会攒出 `-2 -3 -4`。
  */
-export function installBrand(source: string, opts: InstallOptions = {}): InstallResult {
-  const validation = validateBundle(source)
+function assertInstallable(validation: BundleValidation): void {
   if (!validation.ok) {
     throw serviceError(
       'invalid_bundle',
@@ -615,8 +649,14 @@ export function installBrand(source: string, opts: InstallOptions = {}): Install
       '先跑 `stylewx brand validate <包>` 看清问题。sha256 对不上说明包被改过，重新打包。',
     )
   }
-  const { manifest, profile } = loadedOf(validation)
-  const { raw, doc } = loadBundle(source)
+}
+
+function installLoadedBundle(
+  validation: BundleValidation,
+  loaded: LoadedBundle,
+  opts: InstallOptions,
+): InstallResult {
+  const { manifest, profile, raw, doc } = loaded
   const warnings = [...validation.warnings]
 
   const taken = new Set(brandDirNames(opts))
@@ -727,12 +767,21 @@ export function installBrand(source: string, opts: InstallOptions = {}): Install
   }
 }
 
-/** validateBundle 已经解过一次；这里只是把可选字段收窄成必填。 */
-function loadedOf(v: BundleValidation): { manifest: BundleManifest; profile: BrandProfile } {
-  if (!v.manifest || !v.profile) {
-    throw serviceError('invalid_bundle', '品牌包缺少 manifest 或 brand.json。', '重新打包。')
-  }
-  return { manifest: v.manifest, profile: v.profile }
+export function installBrand(source: string, opts: InstallOptions = {}): InstallResult {
+  const validation = validateBundle(source)
+  assertInstallable(validation)
+  const loaded = loadBundle(source)
+  return installLoadedBundle(validation, loaded, opts)
+}
+
+/** 从内存字节安装 .brand（编辑器上传 base64 解出的字节，不必经临时文件）。 */
+export function installBrandBytes(bytes: Uint8Array, opts: InstallBytesOptions = {}): InstallResult {
+  const { fileName, ...installOpts } = opts
+  const label = fileName?.trim() || 'brand.brand'
+  const validation = validateBundleBytes(bytes, label)
+  assertInstallable(validation)
+  const loaded = loadBundleBytes(bytes, label)
+  return installLoadedBundle(validation, loaded, installOpts)
 }
 
 /** 列出品牌目录下的 assets（打包/体检时展示用）。 */
