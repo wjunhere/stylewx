@@ -11,14 +11,15 @@
  *
  * 注意：本模块使用 Node fs —— 只允许出现在 service 层。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { atomicWrite, readOptional, withFileLock, writeStore } from './storage.js'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { validateTheme, completeThemeBlocks, resolveDeclValue } from '@stylewx/theme'
 import type { Theme } from '@stylewx/theme'
 import { parseComponents } from '@stylewx/components'
 import type { ComponentNode, RenderNode, UserComponentDef } from '@stylewx/components'
-import { validateUserComponent, saveUserComponent } from './component-store.js'
+import { prepareUserComponent, saveUserComponent } from './component-store.js'
 import { saveTheme } from './theme-store.js'
 import { serviceError } from './errors.js'
 import { AUTO_KEYS, autoTitle, findUnpairedMarkers, renderAutoSection, syncBrandDoc } from './brand-doc.js'
@@ -103,26 +104,36 @@ function docPath(name: string, opts?: BrandStoreOptions): string {
   return join(brandDir(name, opts), 'brand.md')
 }
 
-function readProfile(name: string, opts?: BrandStoreOptions): BrandProfile {
+function existingProfile(name: string, opts?: BrandStoreOptions): BrandProfile | undefined {
   const file = profilePath(name, opts)
-  if (!existsSync(file)) {
+  const raw = readOptional(file)
+  if (raw === undefined) return
+  try {
+    const profile = JSON.parse(raw) as BrandProfile
+    if (profile.name === name && Array.isArray(profile.learnings) &&
+        Array.isArray(profile.components) && validateTheme(profile.theme).ok) return profile
+  } catch {
+    // 语法错误和结构错误都要保留原件。
+  }
+  throw serviceError('brand_corrupted', '品牌档案损坏：' + file, '请修复或从备份恢复。')
+}
+
+function readProfile(name: string, opts?: BrandStoreOptions): BrandProfile {
+  const profile = existingProfile(name, opts)
+  if (!profile) {
     throw serviceError(
       'brand_not_found',
       `品牌档案「${name}」不存在。`,
       '先用 brand_list 查看已有品牌；没有就通过 brand_interview 访谈后 brand_save 建立。',
     )
   }
-  try {
-    return JSON.parse(readFileSync(file, 'utf8')) as BrandProfile
-  } catch {
-    throw serviceError('brand_corrupted', `品牌档案「${name}」的 profile.json 损坏。`, '请修复或删除后重建该品牌档案。')
-  }
+  return profile
 }
 
 function writeProfile(profile: BrandProfile, opts?: BrandStoreOptions): void {
   const dir = brandDir(profile.name, opts)
   mkdirSync(dir, { recursive: true })
-  writeFileSync(profilePath(profile.name, opts), JSON.stringify(profile, null, 2), 'utf8')
+  writeStore(profilePath(profile.name, opts), profile)
 }
 
 /**
@@ -331,36 +342,24 @@ export function brandSave(input: unknown, opts?: BrandStoreOptions): BrandSaveRe
     )
   }
 
-  // 品牌组件逐个过微信校验
-  const components: UserComponentDef[] = []
-  if (Array.isArray(raw.components)) {
-    for (const c of raw.components) {
-      const saved = saveUserComponent(c, { file: join(brandDir(name, opts), '.components-validate.json') })
-      components.push(saved.component)
-    }
-    // 校验用的临时文件清掉
-    const tmp = join(brandDir(name, opts), '.components-validate.json')
-    if (existsSync(tmp)) rmSync(tmp)
-  }
+  const theme = themeCheck.theme
+  // 品牌目录可整体删除，锁要在目录外，也不能混入品牌列表。
+  return withFileLock(brandsDir(opts), () => saveProfile(name, raw, theme, opts))
+}
 
-  // 主题同步进主题库，让「人」也能在编辑器里选到它。
-  //
-  // 为什么必须做：profile.json 是 agent 的真相源（brand_apply 会把它交回调用方），但编辑器
-  // 的主题下拉读的是 themes.json —— 只写 profile 就会出现「agent 能用、人选不到」的不对称。
-  // 实测踩过：hippie-youth 品牌建好了，主题库却没有它，编辑器里根本选不出来。
-  // 主题名已在上面被强制对齐为品牌名，所以覆盖写入是幂等的。
-  const savedTheme = saveTheme(themeCheck.theme, { file: opts?.themesFile, origin: `brand:${name}` })
-
-  const existing = existsSync(profilePath(name, opts)) ? readProfile(name, opts) : undefined
+function saveProfile(name: string, raw: Partial<BrandSaveInput>, theme: Theme, opts?: BrandStoreOptions) {
+  const components = Array.isArray(raw.components) ? raw.components.map(prepareUserComponent) : []
+  const existing = existingProfile(name, opts)
   const profile: BrandProfile = {
+    ...existing,
     name,
     formatVersion: raw.formatVersion ?? existing?.formatVersion,
     assets: raw.assets ?? existing?.assets,
     renamedFrom: raw.renamedFrom ?? existing?.renamedFrom,
     displayName: raw.displayName ?? existing?.displayName,
-    description: raw.description.trim(),
-    rationale: raw.rationale.trim(),
-    theme: themeCheck.theme,
+    description: raw.description!.trim(),
+    rationale: raw.rationale!.trim(),
+    theme,
     components,
     logo: raw.logo ?? existing?.logo,
     coverImage: raw.coverImage ?? existing?.coverImage,
@@ -371,9 +370,8 @@ export function brandSave(input: unknown, opts?: BrandStoreOptions): BrandSaveRe
     updatedAt: new Date().toISOString(),
   }
 
-  writeProfile(profile, opts)
   // 自动段必须成对：漏一个结束标记，后面的散文会被当成段内容吞掉（人写的字就丢了）。
-  const provided = typeof raw.doc === 'string' && raw.doc.trim() ? raw.doc : undefined
+  const provided = typeof raw.doc === 'string' && raw.doc.trim() ? raw.doc : readOptional(docPath(name, opts))
   if (provided) {
     const unpaired = findUnpairedMarkers(provided)
     if (unpaired.length) {
@@ -387,9 +385,10 @@ export function brandSave(input: unknown, opts?: BrandStoreOptions): BrandSaveRe
   // 无论 doc 是传进来的还是自动生成的，事实类小节都按 profile 重算一遍：
   // 段外（人写的散文）原样保留。
   const { doc } = syncBrandDoc(provided ?? renderBrandDoc(profile), profile)
-  const dir = brandDir(name, opts)
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(docPath(name, opts), doc, 'utf8')
+  // 真源先落盘，派生文件失败后可用 brand doctor 修复。
+  writeProfile(profile, opts)
+  atomicWrite(docPath(name, opts), doc)
+  saveTheme(theme, { file: opts?.themesFile, origin: `brand:${name}` })
 
   return { profile, doc, docPath: docPath(name, opts), profilePath: profilePath(name, opts) }
 }
@@ -469,6 +468,10 @@ export interface BrandApplyResult {
  * 品牌组件会同步进全局组件库（~/.stylewx/components.json），render 工具即可按 `:::名字` 调用。
  */
 export function brandApply(name: string, opts?: BrandStoreOptions): BrandApplyResult {
+  return withFileLock(brandsDir(opts), () => applyProfile(name, opts))
+}
+
+function applyProfile(name: string, opts?: BrandStoreOptions): BrandApplyResult {
   const profile = readProfile(name, opts)
   const synced: string[] = []
   for (const c of profile.components) {
@@ -484,31 +487,37 @@ export function brandApply(name: string, opts?: BrandStoreOptions): BrandApplyRe
 /** 读取品牌宪法正文（人可能手改过，以文件为准；缺失则从 profile 重新生成）。 */
 export function readBrandDoc(name: string, opts?: BrandStoreOptions): string {
   const file = docPath(name, opts)
-  if (existsSync(file)) return readFileSync(file, 'utf8')
-  return renderBrandDoc(readProfile(name, opts))
+  return readOptional(file) ?? renderBrandDoc(readProfile(name, opts))
 }
 
 /** 追加一条迭代记录（同时写入 profile.learnings 与 brand.md 迭代记录节）。 */
 export function brandLearn(name: string, note: string, opts?: BrandStoreOptions): { profile: BrandProfile; doc: string } {
   const trimmed = typeof note === 'string' ? note.trim() : ''
   if (!trimmed) throw serviceError('invalid_brand', 'brand_learn 需要非空 note。', '记录这次排版学到的东西，例如「用户嫌卡片底色太花，下次降低饱和度」。')
+  return withFileLock(brandsDir(opts), () => appendLearning(name, trimmed, opts))
+}
+
+function appendLearning(name: string, trimmed: string, opts?: BrandStoreOptions) {
   const profile = readProfile(name, opts)
   profile.learnings.push({ date: new Date().toISOString().slice(0, 10), note: trimmed })
   profile.updatedAt = new Date().toISOString()
-  writeProfile(profile, opts)
   // 迭代记录是自动段：整体按 profile 重算，不再靠正则往标题下塞一行
   // （旧实现遇到「迭代记录」标题被人改过、或标题下已有内容时会插错位置）。
   const file = docPath(name, opts)
-  const base = existsSync(file) ? readFileSync(file, 'utf8') : renderBrandDoc(profile)
+  const base = readOptional(file) ?? renderBrandDoc(profile)
   const { doc } = syncBrandDoc(base, profile)
-  mkdirSync(brandDir(name, opts), { recursive: true })
-  writeFileSync(file, doc, 'utf8')
+  writeProfile(profile, opts)
+  atomicWrite(file, doc)
   return { profile, doc }
 }
 
 /** 删除品牌档案（目录级删除，含 brand.md）。 */
 export function brandDelete(name: string, opts?: BrandStoreOptions): { deleted: string } {
   const dir = brandDir(name, opts)
+  return withFileLock(brandsDir(opts), () => removeBrand(dir, name))
+}
+
+function removeBrand(dir: string, name: string) {
   if (!existsSync(dir)) {
     throw serviceError('brand_not_found', `品牌档案「${name}」不存在。`, '用 brand_list 查看已有品牌。')
   }
