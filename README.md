@@ -108,7 +108,7 @@ HTTP模式会在同一进程提供/editor与/mcp：
 npx @stylewx/mcp-server --transport http --port 3777
 ```
 
-打开http://localhost:3777/editor即可编辑Markdown、插入富组件、切换与保存主题、查看390px实时预览、导入或导出文件以及发布草稿；MCP端点位于http://localhost:3777/mcp。文件读写受STYLEWX_ARTICLES_DIR限制；若新内容不足原文件的25%，保存会拒绝覆盖原稿。REST接口与MCP复用同一套service层，说明见[apps/api/README.md](./apps/api/README.md)。
+打开[本地编辑器](http://localhost:3777/editor)即可编辑Markdown、插入富组件、切换与保存主题、查看390px实时预览、导入或导出文件以及发布草稿；同一进程的[MCP端点](http://localhost:3777/mcp)提供MCP接入。文件读写受STYLEWX_ARTICLES_DIR限制；若新内容不足原文件的25%，保存会拒绝覆盖原稿。REST接口与MCP共用service层，说明见[REST接口文档](./apps/api/README.md)。
 
 ## 可选：发布草稿与注意事项
 
@@ -149,10 +149,10 @@ node apps/mcp-server/scripts/publish-via-browser.mjs article.md --theme business
 | --- | --- |
 | STYLEWX_MCP_TOOLSET | MCP工具集，取值与切换见上文工具集章节 |
 | WECHAT_APP_ID、WECHAT_APP_SECRET | 公众号凭据，publish_draft必需 |
-| WECHAT_API_BASE | 微信API基地址，默认https://api.weixin.qq.com |
+| WECHAT_API_BASE | 微信API基地址，默认使用[官方接口](https://api.weixin.qq.com) |
 | LLM_BASE_URL、LLM_API_KEY、LLM_MODEL、LLM_API_STYLE | OpenAI兼容接口；full的generate_theme与编辑器AI优化需要；LLM_API_STYLE默认chat，opencode go用responses |
 | STYLEWX_ARTICLES_DIR | save_article与编辑器读写文章的根目录 |
-| STYLEWX_EDITOR_URL | save_article返回的编辑器地址前缀，默认http://localhost:3777 |
+| STYLEWX_EDITOR_URL | save_article返回的编辑器地址前缀，默认[本地编辑器地址](http://localhost:3777) |
 | STYLEWX_WORKSPACE | 本地工作区，用于放文章、品牌图源与.env等私人产物 |
 
 其余路径配置见[.env.example](./.env.example)。凭据只从环境变量注入，不硬编码、不提交。
