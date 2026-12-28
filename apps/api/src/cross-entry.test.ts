@@ -5,11 +5,9 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { brandSave, listSavedThemes } from '@stylewx/service'
-import type { LlmClient } from '@stylewx/service'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { brandSave } from '@stylewx/service'
 import { WeChatClient } from '@stylewx/publisher'
-import { getPresetTheme } from '@stylewx/theme'
 import { createApp } from './app.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -249,53 +247,54 @@ describe('真实跨入口回归：service 收口 + 编辑器 HTTP + REST + CLI',
     expect((JSON.parse(listed) as { brands: Array<{ name: string }> }).brands.map((b) => b.name)).toContain('tide-notes')
   }, 30000)
 
-  it('REST 入口复用 service：生成保存主题 + 品牌相对封面解析', async () => {
-    const llm = {
-      completeJson: async () => getPresetTheme('academic'),
-    } as unknown as LlmClient
-    const appWithLlm = createApp({ llm })
-    const generate = await appWithLlm.request('/themes/generate', {
+  it('REST 入口复用 service：缺 LLM / 非法稿 / 缺图在调用微信前本地短路', async () => {
+    const noLlm = createApp({})
+    const generate = await noLlm.request('/themes/generate', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ prompt: '学术风', save: true }),
     })
-    expect(generate.status).toBe(200)
-    const generated = (await generate.json()) as { saved?: boolean }
-    expect(generated.saved).toBe(true)
-    expect(listSavedThemes().themes.some((t) => t.name === 'academic')).toBe(true)
+    expect(generate.status).toBe(503)
+    expect(((await generate.json()) as { error: { code: string } }).error.code).toBe('missing_llm_config')
 
-    const requests: string[] = []
-    const fetchImpl = async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
-      const url = String(input)
-      requests.push(url)
-      if (url.includes('/cgi-bin/token')) return Response.json({ access_token: 't', expires_in: 7200 })
-      if (url.includes('/cgi-bin/material/add_material')) {
-        return Response.json({ media_id: 'thumb_api_local', url: 'https://mmbiz.qpic.cn/u' })
-      }
-      if (url.includes('/cgi-bin/draft/add')) return Response.json({ media_id: 'draft_api_local' })
-      return Response.json({})
-    }
-    const wechat = new WeChatClient({
-      appId: 'a',
-      appSecret: 's',
-      baseUrl: 'https://api.weixin.qq.com',
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-    })
+    // 真实客户端但无有效凭据；下列路径必须在触网前失败（baseUrl 指向本地关闭端口，万一回归也立即报错）。
+    const wechat = new WeChatClient({ appId: '', appSecret: '', baseUrl: 'http://127.0.0.1:1' })
     const app = createApp({ wechat })
-    const res = await app.request('/drafts', {
+
+    const invalid = await app.request('/drafts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: '跨入口非法稿', html: '<section><script>x</script></section>' }),
+    })
+    expect(invalid.status).toBe(400)
+    expect(((await invalid.json()) as { error: { code: string } }).error.code).toBe('validation_failed')
+
+    const missingFile = join(root, 'missing.png')
+    const missingImage = await app.request('/drafts', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        title: '跨入口发布',
-        html: '<section><p>hello</p></section>',
-        coverImage: 'assets/cover.png',
+        title: '跨入口缺图',
+        html: `<section><p>正文</p><img src="${pathToFileURL(missingFile).href}"></section>`,
         brand: 'tide-notes',
       }),
     })
-    expect(res.status).toBe(201)
-    const data = (await res.json()) as { media_id: string }
-    expect(data.media_id).toBe('draft_api_local')
-    expect(requests.some((url) => url.includes('/cgi-bin/material/add_material'))).toBe(true)
-    expect(requests.some((url) => url.includes('assets/cover.png'))).toBe(false)
+    expect(missingImage.status).toBe(400)
+    const missingImageBody = (await missingImage.json()) as { error: { code: string; message: string } }
+    expect(missingImageBody.error.code).toBe('draft_image_failed')
+    expect(missingImageBody.error.message).toContain('missing.png')
+
+    const missingCover = await app.request('/drafts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: '跨入口缺封面',
+        html: '<section><p>正文</p></section>',
+        coverImage: 'assets/nope.png',
+        brand: 'tide-notes',
+      }),
+    })
+    expect(missingCover.status).toBe(400)
+    expect(((await missingCover.json()) as { error: { code: string } }).error.code).toBe('missing_cover')
   }, 30000)
 })

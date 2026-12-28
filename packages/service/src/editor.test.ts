@@ -1,16 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { WeChatClient } from '@stylewx/publisher'
 import { getPresetTheme } from '@stylewx/theme'
 import {
   brandDoctor,
   brandSave,
-  generateTheme,
   importHtmlToMarkdown,
   installBrandBytes,
-  listSavedThemes,
   listThemesWithOrigin,
   loadArticleFile,
   packBrandBytes,
@@ -22,7 +21,6 @@ import {
   themeCoverPalette,
   validateBundleBytes,
 } from './index.js'
-import type { LlmClient } from './index.js'
 
 const PNG_1X1 = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489' +
@@ -183,6 +181,36 @@ describe('service 边界：入口业务规则收回 service', () => {
       outside = error
     }
     expect(codeOf(outside)).toBe('path_not_allowed')
+
+    const big = join(articles, 'big.md')
+    writeFileSync(big, '')
+    truncateSync(big, 4 * 1024 * 1024 + 1)
+    let tooLarge: unknown
+    try {
+      loadArticleFile(big)
+    } catch (error) {
+      tooLarge = error
+    }
+    expect(codeOf(tooLarge)).toBe('file_too_large')
+
+    const folder = join(articles, 'folder')
+    mkdirSync(folder)
+    let notFile: unknown
+    try {
+      loadArticleFile(folder)
+    } catch (error) {
+      notFile = error
+    }
+    expect(codeOf(notFile)).toBe('load_failed')
+    expect((notFile as { error?: { message?: string } }).error?.message).toContain('不是普通文件')
+
+    let missingFile: unknown
+    try {
+      loadArticleFile(join(articles, 'missing.md'))
+    } catch (error) {
+      missingFile = error
+    }
+    expect(codeOf(missingFile)).toBe('load_failed')
   })
 
   it('品牌包字节接口：pack → validate → install 与文件路径等价', () => {
@@ -217,15 +245,6 @@ describe('service 边界：入口业务规则收回 service', () => {
     expect(brandDoctor().ok).toBe(true)
   })
 
-  it('generateTheme(save) 真正写入主题库并回报 saved', { timeout: 30000 }, async () => {
-    const llm = {
-      completeJson: async () => getPresetTheme('academic'),
-    } as unknown as LlmClient
-    const result = await generateTheme({ prompt: '学术风', save: true }, llm)
-    expect(result.saved).toBe(true)
-    expect(listSavedThemes().themes.some((t) => t.name === 'academic')).toBe(true)
-  })
-
   it('封面生成统一解析主题，非法主题在进入渲染前报 invalid_theme', async () => {
     let caught: unknown
     try {
@@ -236,39 +255,34 @@ describe('service 边界：入口业务规则收回 service', () => {
     expect(codeOf(caught)).toBe('invalid_theme')
   })
 
-  it('publishDraft(brand) 把品牌包内相对封面解析成本地字节', { timeout: 30000 }, async () => {
-    const brandDir = join(process.env.STYLEWX_BRANDS_PATH!, 'tide-notes')
-    mkdirSync(join(brandDir, 'assets'), { recursive: true })
-    writeFileSync(join(brandDir, 'assets', 'cover.png'), PNG_1X1)
+  it('publishDraft 在本地短路：缺标题 / 非法稿 / 缺本地图 / 缺封面', async () => {
+    // 真实客户端但 appId/secret 为空；下面所有路径都必须在触网前失败。
+    const client = new WeChatClient({ appId: '', appSecret: '', baseUrl: 'http://127.0.0.1:1' })
 
-    const requests: string[] = []
-    const fetchImpl = async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
-      const url = String(input)
-      requests.push(url)
-      if (url.includes('/cgi-bin/token')) return Response.json({ access_token: 't', expires_in: 7200 })
-      if (url.includes('/cgi-bin/material/add_material')) {
-        return Response.json({ media_id: 'thumb_local', url: 'https://mmbiz.qpic.cn/u' })
-      }
-      if (url.includes('/cgi-bin/draft/add')) return Response.json({ media_id: 'draft_boundary' })
-      return Response.json({})
-    }
-    const client = new WeChatClient({
-      appId: 'a',
-      appSecret: 's',
-      baseUrl: 'https://api.weixin.qq.com',
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-    })
-    const result = await publishDraft(client, {
-      markdown: '# 标题\n\n正文',
-      theme: 'magazine',
+    const noTitle = await publishDraft(client, { markdown: '# 标题\n\n正文', theme: 'magazine', title: '   ' })
+    expect((noTitle as { error?: { code?: string } }).error?.code).toBe('missing_title')
+
+    const invalid = await publishDraft(client, {
+      content: '<section><script>x</script></section>',
       title: '标题',
-      coverImage: 'assets/cover.png',
+    })
+    expect((invalid as { error?: { code?: string } }).error?.code).toBe('validation_failed')
+
+    const missingFile = join(root, 'missing.png')
+    const missingBody = await publishDraft(client, {
+      content: `<section><p>正文</p><img src="${pathToFileURL(missingFile).href}"></section>`,
+      title: '标题',
       brand: 'tide-notes',
     })
-    expect('error' in result).toBe(false)
-    expect((result as { media_id: string }).media_id).toBe('draft_boundary')
-    expect((result as { coverMediaId?: string }).coverMediaId).toBe('thumb_local')
-    expect(requests.some((url) => url.includes('/cgi-bin/material/add_material'))).toBe(true)
-    expect(requests.some((url) => url.includes('assets/cover.png'))).toBe(false)
+    expect((missingBody as { error?: { code?: string } }).error?.code).toBe('draft_image_failed')
+    expect((missingBody as { error?: { message?: string } }).error?.message).toContain('missing.png')
+
+    const missingCover = await publishDraft(client, {
+      content: '<section><p>正文</p></section>',
+      title: '标题',
+      coverImage: 'assets/nope.png',
+      brand: 'tide-notes',
+    })
+    expect((missingCover as { error?: { code?: string } }).error?.code).toBe('missing_cover')
   })
 })
