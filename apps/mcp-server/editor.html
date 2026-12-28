@@ -1417,6 +1417,7 @@ $('#themeSel').addEventListener('change',()=>{ $('#themePickerLabel').textConten
 
 // ---- 渲染 (防抖) ---
 let timer;
+let previewSequence=0;
 // ---- 主题 token 覆写（排版设置面板）----
 // 关键：编辑器只传主题「名」时，服务端永远拿预置值；要能改字体/字号/颜色，
 // 就必须把改过的完整主题对象发过去 —— resolveTheme 本来就收对象。
@@ -1505,27 +1506,33 @@ function reportDarkRisk(){
 $('#darkToggle').onclick=()=>{ darkOn=!darkOn; $('#darkToggle').setAttribute('aria-pressed',String(darkOn)); if(darkOn) reportDarkRisk(); else { setVal([]); render(); } };
 
 async function render(){
+  // 输入时立即使在途请求失效，包括下一次防抖等待和清空正文。
+  const sequence=++previewSequence;
   clearTimeout(timer);
+  const markdown=$('#md').value;
+  if(!markdown.trim()){
+    lastHtml=''; $('#pv').srcdoc=''; $('#pv').style.display='none'; $('#pvEmpty').style.display='';
+    $('#wc').textContent='字数 0'; $('#rt').textContent='0 分钟阅读';
+    setVal([{kind:'warn',text:'编辑器为空，输入 Markdown 后自动预览'}]);
+    return;
+  }
   timer=setTimeout(async()=>{
-    const markdown=$('#md').value, theme=currentTheme();
-    // 空文档不必打后端（否则会拿到 400，白刷一条控制台报错）
-    if(!markdown.trim()){
-      lastHtml=''; $('#pv').srcdoc=''; $('#pv').style.display='none'; $('#pvEmpty').style.display='';
-      $('#wc').textContent='字数 0'; $('#rt').textContent='0 分钟阅读';
-      setVal([{kind:'warn',text:'编辑器为空，输入 Markdown 后自动预览'}]);
-      return;
-    }
     try{
-      const d=await api('/editor/api/render',{markdown,theme});
+      const d=await api('/editor/api/render',{markdown,theme:currentTheme()});
+      if(sequence!==previewSequence) return;
       lastHtml=d.html;
       $('#pv').srcdoc=d.html; $('#pv').style.display=''; $('#pvEmpty').style.display='none';
       if(darkOn){ applyDarkMode(); reportDarkRisk(); }
       const c=markdown.replace(/\s+/g,''); $('#wc').textContent='字数 '+c.length;
       $('#rt').textContent=Math.max(1,Math.round(c.length/400))+' 分钟阅读';
       const v=d.validation||{}; const issues=(v.issues||[]).map(i=>'['+i.rule+'] '+i.message);
-      const diags=(d.diagnostics||[]).map(x=>'⚠ [组件 '+x.component+'] '+x.message);
-      setVal([{kind:v.pass?'ok':'err',text:(v.pass?'✓ 渲染完成 · 校验通过':'✗ 校验未通过')+' · HTML '+d.html.length+' 字'},...diags.map(t=>({kind:'warn',text:t})),...issues.map(t=>({kind:v.pass?'warn':'err',text:t}))]);
-    }catch(e){ setVal([{kind:'err',text:'渲染失败：'+e.message}]); }
+      const diags=(d.diagnostics||[]).map(x=>({kind:x.level==='error'?'err':'warn',text:'[组件 '+x.component+'] '+x.message}));
+      const pass=v.pass&&!diags.some(x=>x.kind==='err');
+      setVal([{kind:pass?'ok':'err',text:(pass?'✓ 渲染完成 · 校验通过':'✗ 校验未通过')+' · HTML '+d.html.length+' 字'},...diags,...issues.map(t=>({kind:v.pass?'warn':'err',text:t}))]);
+    }catch(e){
+      if(sequence!==previewSequence) return;
+      setVal([{kind:'err',text:'渲染失败：'+e.message}]);
+    }
   },300);
 }
 /* 校验条渲染 ──────────────────────────────────────────────────────────
