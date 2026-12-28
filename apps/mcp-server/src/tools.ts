@@ -54,6 +54,46 @@ export interface ToolDeps {
   wechat?: WeChatClient
 }
 
+/** 工具集模式环境变量：缺省 / full = 原 28 工具；slim = 排版主流程精简集。 */
+export const MCP_TOOLSET_ENV = 'STYLEWX_MCP_TOOLSET'
+export type McpToolset = 'full' | 'slim'
+
+/**
+ * 精简模式保留的工具（14 个）：覆盖「认品牌 → 主题/组件 → 分节渲染 → 评审 → 交接/发布」主流程。
+ * 契约由 apps/mcp-server/src/mcp.test.ts 的清单断言守住；新增 / 删除工具时同步文档与测试。
+ */
+export const SLIM_TOOL_NAMES = [
+  'brand_list',
+  'brand_apply',
+  'brand_interview',
+  'brand_save',
+  'list_themes',
+  'list_components',
+  'save_theme',
+  'tweak_theme',
+  'render_fragment',
+  'render_preview',
+  'validate_article',
+  'review_article',
+  'save_article',
+  'publish_draft',
+] as const
+
+/** 环境变量严格校验：只接受未设置（默认 full）、full、slim；其余值就地报错（fast-fail）。 */
+export function resolveMcpToolset(raw: string | undefined = process.env[MCP_TOOLSET_ENV]): McpToolset {
+  if (raw === undefined || raw === 'full') return 'full'
+  if (raw === 'slim') return 'slim'
+  throw new Error(`${MCP_TOOLSET_ENV} 只接受 "full" 或 "slim"，收到：${JSON.stringify(raw)}`)
+}
+
+/** slim 不暴露 generate_theme；invalid_theme 错误统一使用不依赖该工具的提示。 */
+const SLIM_INVALID_THEME_HINT =
+  '请用符合主题 Schema 的 JSON 传入，或从 list_themes 选择预置 / 已保存主题，或先用 tweak_theme 微调现有主题。'
+
+function errorHintForMode(code: string, hint: string, isSlim: boolean): string {
+  return isSlim && code === 'invalid_theme' ? SLIM_INVALID_THEME_HINT : hint
+}
+
 type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean }
 
 function errorResult(code: string, message: string, hint: string): ToolResult {
@@ -63,13 +103,15 @@ function errorResult(code: string, message: string, hint: string): ToolResult {
   }
 }
 
-function errorResultFrom(error: unknown): ToolResult {
+function errorResultFrom(error: unknown, isSlim = false): ToolResult {
   if (error && typeof error === 'object' && 'error' in error) {
     const e = (error as ServiceError).error
-    if (e && typeof e.code === 'string') return errorResult(e.code, e.message, e.hint)
+    if (e && typeof e.code === 'string') {
+      return errorResult(e.code, e.message, errorHintForMode(e.code, e.hint, isSlim))
+    }
   }
   const e = asServiceError(error)
-  return errorResult(e.error.code, e.error.message, e.error.hint)
+  return errorResult(e.error.code, e.error.message, errorHintForMode(e.error.code, e.error.hint, isSlim))
 }
 
 function textResult(text: unknown): ToolResult {
@@ -81,12 +123,12 @@ function jsonText(value: unknown): string {
 }
 
 /** 兜底包装：把 handler 抛出的任何错误转成统一错误结果，并透传参数。 */
-function wrap<A>(fn: (args: A) => Promise<ToolResult>) {
+function wrapHandler<A>(fn: (args: A) => Promise<ToolResult>, isSlim: boolean) {
   return async (args: A): Promise<ToolResult> => {
     try {
       return await fn(args)
     } catch (error) {
-      return errorResultFrom(error)
+      return errorResultFrom(error, isSlim)
     }
   }
 }
@@ -94,6 +136,10 @@ function wrap<A>(fn: (args: A) => Promise<ToolResult>) {
 const themeObjSchema = z.record(z.string(), z.unknown())
 
 export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
+  const isSlim = resolveMcpToolset() === 'slim'
+  const isFull = !isSlim
+  const wrap = <A>(fn: (args: A) => Promise<ToolResult>) => wrapHandler(fn, isSlim)
+
   // ---- list_themes ----
   server.registerTool(
     'list_themes',
@@ -101,7 +147,8 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
       title: '列出预置主题',
       description:
         '列出全部预置排版主题（含名称、描述、tokens 摘要）。主题描述说明了每套风格的适用场景，可直接用于选择。' +
-        '调用后请阅读 description，结合文章内容挑选最契合的主题；需要自定义时再用 generate_theme。',
+        '调用后请阅读 description，结合文章内容挑选最契合的主题；' +
+        (isSlim ? '需要自定义时用 tweak_theme 微调，或用 save_theme 固化你设计的主题。' : '需要自定义时再用 generate_theme。'),
       inputSchema: {},
     },
     wrap(async () => {
@@ -110,7 +157,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- list_saved_themes ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'list_saved_themes',
     {
       title: '列出已保存主题',
@@ -129,9 +176,16 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
       title: '保存主题',
       description:
         '把一个主题对象保存到本地主题库（~/.stylewx/themes.json），方便以后复用。同名会覆盖。' +
-        '主题会先过 Schema + 微信白名单校验，非法会返回明确错误。通常把 generate_theme 返回的 theme 直接存进来。',
+        '主题会先过 Schema + 微信白名单校验，非法会返回明确错误。' +
+        (isSlim
+          ? '可直接保存你设计的主题，或 tweak_theme 返回的主题。'
+          : '通常把 generate_theme 返回的 theme 直接存进来。'),
       inputSchema: {
-        theme: themeObjSchema.describe('要保存的完整主题对象（含 name/description/tokens/blocks），来自 generate_theme 的返回。'),
+        theme: themeObjSchema.describe(
+          isSlim
+            ? '要保存的完整主题对象（含 name/description/tokens/blocks），来自你设计的主题 JSON 或 tweak_theme 的返回。'
+            : '要保存的完整主题对象（含 name/description/tokens/blocks），来自 generate_theme 的返回。',
+        ),
         name: z.string().optional().describe('可选：覆盖主题名；缺省用 theme.name。'),
       },
     },
@@ -142,7 +196,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- export_theme ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'export_theme',
     {
       title: '导出主题',
@@ -163,7 +217,10 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
       title: '微调主题',
       description:
         '在现有主题上做确定性微调：改主色/文字色/字号/行距/字体/圆角/卡片底等 token，或直接覆盖某个元素的 CSS 声明。' +
-        '秒级返回、不调用 LLM，适合「改一点再试一下」的迭代；要从零生成新主题请用 generate_theme。' +
+        '秒级返回、不调用 LLM，适合「改一点再试一下」的迭代；' +
+        (isSlim
+          ? '要从零设计新主题可直接产出主题 JSON 并用 save_theme 固化。'
+          : '要从零生成新主题请用 generate_theme。') +
         '也可以传 components 做组件级样式覆盖（root / * / 语义部位）。' +
         '改动后会再过一次 Schema + 微信白名单校验，非法值返回明确错误。',
       inputSchema: {
@@ -288,7 +345,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- analyze_article ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'analyze_article',
     {
       title: '分析文章',
@@ -306,7 +363,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- generate_theme ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'generate_theme',
     {
       title: '生成主题',
@@ -386,7 +443,10 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
         theme: z
           .union([z.string(), themeObjSchema])
           .describe(
-            '主题：可为预置主题名（如 tech-minimal），或完整主题 JSON 对象（必须含 name/description/tokens/blocks 且 CSS 属性在微信白名单内）。可用 generate_theme 生成，或从 list_themes 的预置主题中选取。',
+            '主题：可为预置主题名（如 tech-minimal），或完整主题 JSON 对象（必须含 name/description/tokens/blocks 且 CSS 属性在微信白名单内）。' +
+              (isSlim
+                ? '可从 list_themes 的预置 / 已保存主题中选取，或传入自己设计的主题对象。'
+                : '可用 generate_theme 生成，或从 list_themes 的预置主题中选取。'),
           ),
       },
     },
@@ -518,16 +578,16 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
           // 不解析就会被拿去 HTTP 请求。相对路径以 `brand` 为基准。
           resolveLocal: (src) => resolveLocalImage(src, args.brand ? { brand: args.brand } : undefined),
         })
-        if ('error' in result) return errorResultFrom(result)
+        if ('error' in result) return errorResultFrom(result, isSlim)
         return textResult(result)
       } catch (error) {
-        return errorResultFrom(error)
+        return errorResultFrom(error, isSlim)
       }
     },
   )
 
   // ---- upload_video ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'upload_video',
     {
       title: '上传视频（限菜单/自动回复）',
@@ -602,7 +662,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- save_component ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'save_component',
     {
       title: '定义自定义组件',
@@ -626,7 +686,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- delete_component ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'delete_component',
     {
       title: '删除自定义组件',
@@ -709,7 +769,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- brand_learn ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'brand_learn',
     {
       title: '品牌迭代记录',
@@ -726,7 +786,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- brand_delete ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'brand_delete',
     {
       title: '删除品牌档案',
@@ -737,7 +797,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- brand_doctor ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'brand_doctor',
     {
       title: '品牌一致性体检',
@@ -756,7 +816,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- brand_export ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'brand_export',
     {
       title: '导出品牌包（.brand）',
@@ -781,7 +841,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- brand_validate ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'brand_validate',
     {
       title: '校验品牌包（不落盘）',
@@ -797,7 +857,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- brand_import ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'brand_import',
     {
       title: '安装品牌包',
@@ -817,7 +877,7 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
   )
 
   // ---- brand_attach_assets ----
-  server.registerTool(
+  if (isFull) server.registerTool(
     'brand_attach_assets',
     {
       title: '把品牌图片挂进档案',
@@ -853,5 +913,6 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
       textResult(reviewArticle(markdown, theme as Theme, { presetThemes: listThemes().themes })),
     ),
   )
+
 }
 

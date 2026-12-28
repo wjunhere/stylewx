@@ -24,6 +24,23 @@ function parseText(result: { content: Array<{ type: string; text?: string }> }) 
   return JSON.parse(text)
 }
 
+async function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void> | void): Promise<void> {
+  const prev: Record<string, string | undefined> = {}
+  for (const [key, value] of Object.entries(vars)) {
+    prev[key] = process.env[key]
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  try {
+    await fn()
+  } finally {
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}
+
 function fakeLlm(responses: unknown[]): LlmClient {
   let i = 0
   const completeJson = async (_m: LlmMessage[], _o: LlmJsonOptions): Promise<unknown> => {
@@ -590,6 +607,192 @@ describe('stylewx MCP Server (in-memory)', () => {
     }
   })
 })
+describe('STYLEWX_MCP_TOOLSET（默认 full / 可选 slim）', () => {
+  it('未设置 / full 保持原 28 工具契约，非法值 fast-fail', async () => {
+    await withEnv({ STYLEWX_MCP_TOOLSET: undefined }, async () => {
+      const { client } = await startClient()
+      const { tools } = await client.listTools()
+      expect(tools).toHaveLength(28)
+      const defaultNames = tools.map((t) => t.name).sort()
+
+      await withEnv({ STYLEWX_MCP_TOOLSET: 'full' }, async () => {
+        const full = await startClient()
+        const fullNames = (await full.client.listTools()).tools.map((t) => t.name).sort()
+        expect(fullNames).toEqual(defaultNames)
+      })
+    })
+
+    for (const bad of ['tiny', '', 'SLIM', ' full']) {
+      await withEnv({ STYLEWX_MCP_TOOLSET: bad }, () => {
+        expect(() => createMcpServer(), `非法值 ${JSON.stringify(bad)} 应被拒绝`).toThrow(/STYLEWX_MCP_TOOLSET/)
+      })
+    }
+  })
+
+  it('slim 只暴露 14 个覆盖排版主流程的工具', async () => {
+    await withEnv({ STYLEWX_MCP_TOOLSET: 'slim' }, async () => {
+      const { client } = await startClient()
+      const { tools } = await client.listTools()
+      const names = tools.map((t) => t.name).sort()
+      expect(names).toEqual([
+        'brand_apply',
+        'brand_interview',
+        'brand_list',
+        'brand_save',
+        'list_components',
+        'list_themes',
+        'publish_draft',
+        'render_fragment',
+        'render_preview',
+        'review_article',
+        'save_article',
+        'save_theme',
+        'tweak_theme',
+        'validate_article',
+      ])
+      // 精简工具描述不能把 agent 指向被移除的工具（如 generate_theme）。
+      expect(JSON.stringify(tools)).not.toContain('generate_theme')
+    })
+  })
+
+  it('slim 主流程真实调用（真实 MCP 传输 + 本地临时存储，无 mock）', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'stylewx-slim-'))
+    try {
+      await withEnv(
+        {
+          STYLEWX_MCP_TOOLSET: 'slim',
+          STYLEWX_BRANDS_PATH: join(root, 'brands'),
+          STYLEWX_THEMES_PATH: join(root, 'themes.json'),
+          STYLEWX_COMPONENTS_PATH: join(root, 'components.json'),
+          STYLEWX_ARTICLES_DIR: join(root, 'articles'),
+          STYLEWX_EDITOR_URL: 'http://localhost:3777',
+        },
+        async () => {
+          const { client } = await startClient()
+          const call = async (name: string, args: Record<string, unknown>) =>
+            parseText((await client.callTool({ name, arguments: args })) as never)
+
+          const themes = await call('list_themes', {})
+          expect(themes.themes.length).toBeGreaterThanOrEqual(6)
+
+          const components = await call('list_components', {})
+          expect(components.components.length).toBeGreaterThanOrEqual(18)
+
+          const interview = await call('brand_interview', {})
+          expect(interview.sections.length).toBeGreaterThanOrEqual(4)
+
+          const theme = {
+            name: 'slim-brand',
+            description: '精简模式测试主题',
+            tokens: {
+              primaryColor: '#1D5C4A',
+              textColor: '#2A2A26',
+              fontSize: '15px',
+              lineHeight: 1.85,
+              fontFamily: "-apple-system, 'PingFang SC', sans-serif",
+              spacing: { block: '20px' },
+            },
+            blocks: {
+              h1: { 'font-size': '30px', color: '{{primaryColor}}', 'font-weight': 'bold' },
+              h2: { 'font-size': '22px', color: '{{primaryColor}}', 'font-weight': 'bold' },
+              p: { 'font-size': '15px', color: '{{textColor}}', 'line-height': '{{lineHeight}}' },
+            },
+          }
+          const savedBrand = await call('brand_save', {
+            name: 'slim-brand',
+            description: '精简模式测试号，气质：克制',
+            rationale: '主色采自测试主题的深松绿，用于验证精简模式的品牌落盘',
+            theme,
+          })
+          expect(savedBrand.profile.name).toBe('slim-brand')
+
+          const brands = await call('brand_list', {})
+          expect(brands.brands.map((b: { name: string }) => b.name)).toContain('slim-brand')
+
+          const applied = await call('brand_apply', { name: 'slim-brand' })
+          expect(applied.theme.name).toBe('slim-brand')
+
+          const tweaked = await call('tweak_theme', {
+            theme: applied.theme,
+            tokens: { primaryColor: '#7C3AED' },
+          })
+          expect(tweaked.ok).toBe(true)
+          expect(tweaked.theme.tokens.primaryColor).toBe('#7C3AED')
+
+          const savedTheme = await call('save_theme', { theme: tweaked.theme, name: 'slim-tweaked' })
+          expect(savedTheme.theme.name).toBe('slim-tweaked')
+          const themesAfter = await call('list_themes', {})
+          expect(themesAfter.themes.map((t: { name: string }) => t.name)).toContain('slim-tweaked')
+
+          const fragment = await call('render_fragment', {
+            markdown: ':::card{title="片段"}\n正文\n:::',
+            theme: 'slim-tweaked',
+            includeScreenshot: false,
+          })
+          expect(fragment.components.map((c: { name: string }) => c.name)).toEqual(['card'])
+          expect(fragment.diagnostics).toEqual([])
+          expect(fragment.validation.pass).toBe(true)
+
+          const preview = await call('render_preview', {
+            markdown: '# 标题\n\n正文。',
+            theme: 'slim-tweaked',
+          })
+          expect(preview.html).not.toContain('<style')
+          expect(preview.validation.pass).toBe(true)
+
+          const validation = await call('validate_article', {
+            html: '<section><script>x</script><p>ok</p></section>',
+          })
+          expect(validation.report.pass).toBe(false)
+
+          const review = await call('review_article', {
+            markdown: '# 标题\n\n正文'.repeat(50),
+            theme: tweaked.theme,
+          })
+          expect(typeof review.pass).toBe('boolean')
+
+          const saved = await call('save_article', {
+            markdown: '# 测试标题\n\n正文。',
+            path: 'draft/slim.md',
+          })
+          expect(readFileSync(saved.path, 'utf8')).toContain('测试标题')
+          expect(String(saved.editorUrl)).toContain('/editor?file=')
+
+          const published = await client.callTool({
+            name: 'publish_draft',
+            arguments: { title: '标题', markdown: '# 标题\n\n正文。', theme: 'slim-tweaked' },
+          })
+          expect((published as { isError?: boolean }).isError).toBe(true)
+          expect(parseText(published as never).error.code).toBe('missing_wechat_credential')
+
+          // slim 的服务端错误提示也不能推荐未注册的 generate_theme。
+          for (const [name, args] of [
+            ['render_preview', { markdown: '# 标题\n\n正文。', theme: { name: 'bad-theme' } }],
+            ['save_theme', { theme: { name: 'bad-theme' } }],
+          ] as const) {
+            const failed = parseText((await client.callTool({ name, arguments: args })) as never)
+            expect(failed.error.code).toBe('invalid_theme')
+            expect(failed.error.hint).toContain('list_themes')
+            expect(failed.error.hint).not.toContain('generate_theme')
+          }
+        },
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('slim 下被移除的工具不可调用', async () => {
+    await withEnv({ STYLEWX_MCP_TOOLSET: 'slim' }, async () => {
+      const { client } = await startClient()
+      const res = await client.callTool({ name: 'generate_theme', arguments: { prompt: '科技风' } })
+      expect((res as { isError?: boolean }).isError).toBe(true)
+      const text = (res as { content: Array<{ text?: string }> }).content.map((c) => c.text ?? '').join('')
+      expect(text).toContain('Tool generate_theme not found')
+    })
+  })
+})
+
 describe('server 元数据', () => {
   it('initialize 握手返回的版本与 package.json 一致', async () => {
     // 回归：SERVER_VERSION 曾经硬编码成 '0.1.0'，连发三个版本都没人发现，
