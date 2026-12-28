@@ -44,8 +44,13 @@ console.log(result.media_id) // 草稿 media_id
 ## 附带能力
 
 - `relocateExternalImages(html, client)` — 外链图片 → 微信素材库（实测 8 张外链图全部搬运成功，
-  返回的内容内图片地址为 `mmbiz.qpic.cn`）
+  返回的内容内图片地址为 `mmbiz.qpic.cn`）。同一发布内正文 `<img>`、行内样式背景图和 SVG `<image>`
+  引用相同来源时只上传一次；并发数默认 4，可用 `concurrency` 调整。结果与错误按文档顺序返回。
+  任意图片无法搬运都会在封面上传和建稿前报错；`relocate: false` 时只检查、不上传并保留原 HTML。
 - `generateDefaultCover()` — 未提供封面时生成 900×383 的默认封面
+
+本地离线测试覆盖真实本地图片与本地 HTTP 服务下的去重、并发上限、顺序回写、缺图阻断和关闭搬运。
+真实微信上传接口的限流/并发配额与真机渲染未在本地验证。
 
 ---
 
