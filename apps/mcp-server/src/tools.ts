@@ -54,6 +54,125 @@ export interface ToolDeps {
   wechat?: WeChatClient
 }
 
+/** 工具集模式环境变量：缺省 / full = 原 28 工具；slim = 排版主流程精简集。 */
+export const MCP_TOOLSET_ENV = 'STYLEWX_MCP_TOOLSET'
+export type McpToolset = 'full' | 'slim'
+
+/**
+ * 精简模式保留的工具（14 个）：覆盖「认品牌 → 主题/组件 → 分节渲染 → 评审 → 交接/发布」主流程。
+ * 契约由 apps/mcp-server/src/mcp.test.ts 的清单断言守住；新增 / 删除工具时同步文档与测试。
+ */
+export const SLIM_TOOL_NAMES = [
+  'brand_list',
+  'brand_apply',
+  'brand_interview',
+  'brand_save',
+  'list_themes',
+  'list_components',
+  'save_theme',
+  'tweak_theme',
+  'render_fragment',
+  'render_preview',
+  'validate_article',
+  'review_article',
+  'save_article',
+  'publish_draft',
+] as const
+
+const SLIM_TOOLSET: ReadonlySet<string> = new Set(SLIM_TOOL_NAMES)
+
+/** 环境变量严格校验：只接受未设置（默认 full）、full、slim；其余值就地报错（fast-fail）。 */
+export function resolveMcpToolset(raw: string | undefined = process.env[MCP_TOOLSET_ENV]): McpToolset {
+  if (raw === undefined || raw === 'full') return 'full'
+  if (raw === 'slim') return 'slim'
+  throw new Error(`${MCP_TOOLSET_ENV} 只接受 "full" 或 "slim"，收到：${JSON.stringify(raw)}`)
+}
+
+/** slim 模式不暴露 generate_theme，替换保留工具描述里对它的引用，避免把 agent 指向不存在的工具。 */
+const SLIM_DESCRIPTION_PATCHES: Record<string, ReadonlyArray<readonly [string, string]>> = {
+  list_themes: [
+    ['需要自定义时再用 generate_theme。', '需要自定义时用 tweak_theme 微调，或用 save_theme 固化你设计的主题。'],
+  ],
+  save_theme: [
+    ['通常把 generate_theme 返回的 theme 直接存进来。', '可直接保存你设计的主题，或 tweak_theme 返回的主题。'],
+  ],
+  tweak_theme: [
+    ['要从零生成新主题请用 generate_theme。', '要从零设计新主题可直接产出主题 JSON 并用 save_theme 固化。'],
+  ],
+  render_preview: [
+    [
+      '可用 generate_theme 生成，或从 list_themes 的预置主题中选取。',
+      '可从 list_themes 的预置 / 已保存主题中选取，或传入自己设计的主题对象。',
+    ],
+  ],
+}
+
+/** 参数级描述里的同类引用也只在 slim 模式替换；改 describe 返回副本，不动 full / 源码 schema。 */
+const SLIM_SCHEMA_DESCRIPTION_PATCHES: Record<string, Record<string, ReadonlyArray<readonly [string, string]>>> = {
+  save_theme: {
+    theme: [['来自 generate_theme 的返回。', '来自你设计的主题 JSON 或 tweak_theme 的返回。']],
+  },
+  render_preview: {
+    theme: [
+      [
+        '可用 generate_theme 生成，或从 list_themes 的预置主题中选取。',
+        '可从 list_themes 的预置 / 已保存主题中选取，或传入自己设计的主题对象。',
+      ],
+    ],
+  },
+}
+
+function applyTextPatches(text: string, patches: ReadonlyArray<readonly [string, string]>): string {
+  let next = text
+  for (const [from, to] of patches) next = next.replace(from, to)
+  return next
+}
+
+function patchSlimConfig(name: string, config: unknown): unknown {
+  const descPatches = SLIM_DESCRIPTION_PATCHES[name]
+  const schemaPatches = SLIM_SCHEMA_DESCRIPTION_PATCHES[name]
+  if ((!descPatches && !schemaPatches) || !config || typeof config !== 'object') return config
+  const next: Record<string, unknown> = { ...(config as Record<string, unknown>) }
+  if (descPatches && typeof next.description === 'string') {
+    next.description = applyTextPatches(next.description, descPatches)
+  }
+  const inputSchema = next.inputSchema
+  if (schemaPatches && inputSchema && typeof inputSchema === 'object') {
+    const fields: Record<string, unknown> = { ...(inputSchema as Record<string, unknown>) }
+    for (const [field, patches] of Object.entries(schemaPatches)) {
+      const schema = fields[field] as { description?: unknown; describe?: (description: string) => unknown } | undefined
+      if (!schema || typeof schema.describe !== 'function' || typeof schema.description !== 'string') continue
+      const updated = applyTextPatches(schema.description, patches)
+      if (updated !== schema.description) fields[field] = schema.describe(updated)
+    }
+    next.inputSchema = fields
+  }
+  return next
+}
+
+/** 在 slim 模式下按白名单过滤 registerTool，并记录实际出现过的工具名以便自检。 */
+function selectToolServer(target: McpServer, enabled: ReadonlySet<string> | null, seen: Set<string>): McpServer {
+  if (!enabled) return target
+  return new Proxy(target, {
+    get(obj, prop, receiver) {
+      if (prop === 'registerTool') {
+        return (name: string, config: unknown, ...rest: unknown[]) => {
+          seen.add(name)
+          if (!enabled.has(name)) return undefined
+          const selectedConfig = patchSlimConfig(name, config)
+          return (obj.registerTool as unknown as (name: string, config: unknown, ...rest: unknown[]) => unknown)(
+            name,
+            selectedConfig,
+            ...rest,
+          )
+        }
+      }
+      const value = Reflect.get(obj, prop, receiver)
+      return typeof value === 'function' ? value.bind(obj) : value
+    },
+  })
+}
+
 type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean }
 
 function errorResult(code: string, message: string, hint: string): ToolResult {
@@ -93,7 +212,11 @@ function wrap<A>(fn: (args: A) => Promise<ToolResult>) {
 
 const themeObjSchema = z.record(z.string(), z.unknown())
 
-export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
+export function registerMcpTools(rawServer: McpServer, deps: ToolDeps): void {
+  const toolset = resolveMcpToolset()
+  const seen = new Set<string>()
+  const server = selectToolServer(rawServer, toolset === 'slim' ? SLIM_TOOLSET : null, seen)
+
   // ---- list_themes ----
   server.registerTool(
     'list_themes',
@@ -853,5 +976,12 @@ export function registerMcpTools(server: McpServer, deps: ToolDeps): void {
       textResult(reviewArticle(markdown, theme as Theme, { presetThemes: listThemes().themes })),
     ),
   )
+
+  if (toolset === 'slim') {
+    const missing = SLIM_TOOL_NAMES.filter((name) => !seen.has(name))
+    if (missing.length > 0) {
+      throw new Error(`精简工具集声明了未注册的工具：${missing.join('、')}`)
+    }
+  }
 }
 
