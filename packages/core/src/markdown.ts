@@ -15,13 +15,14 @@ import rehypeStringify from 'rehype-stringify'
 import {
   buildPalette,
   extractHeadings,
-  renderDocument,
+  parseComponents,
   renderNodes,
 } from '@stylewx/components'
 import type {
   ComponentDiagnostic,
   HeadingInfo,
   RenderContext,
+  RenderNode,
 } from '@stylewx/components'
 import type { PaletteTokens, ComponentStyleOverrides, UserComponentDef } from '@stylewx/components'
 import type { DecorationRule } from '@stylewx/theme'
@@ -234,6 +235,18 @@ export interface MarkdownRenderOptions {
   onDiagnostic?: (diagnostic: ComponentDiagnostic) => void
 }
 
+/** 一次正文编译的结果：组件树、标题、诊断与 HTML 来自同一轮解析。 */
+export interface MarkdownCompilation {
+  /** Markdown 片段转成的 HTML（不含根容器与主题内联）。 */
+  html: string
+  /** 解析一次的组件/Markdown 节点树；调用方只读复用。 */
+  nodes: RenderNode[]
+  /** 本轮渲染收集到的组件诊断。 */
+  diagnostics: ComponentDiagnostic[]
+  /** 文档标题（供 toc 等组件使用）。 */
+  headings: HeadingInfo[]
+}
+
 /** 纯 Markdown 段落的渲染（不含组件解析），供组件内部递归调用。 */
 export function renderMarkdownSegment(markdown: string, decorations: DecorationRule[] = []): string {
   const normalized = preprocessSuperSub(normalizeNoSpaceAtxHeadings(markdown))
@@ -255,14 +268,18 @@ export function collectHeadings(markdown: string): HeadingInfo[] {
 }
 
 /**
- * 把 Markdown 字符串转换为 HTML 片段（不含根容器）。
+ * 编译 Markdown 片段：只解析一次组件树，再基于同一棵树渲染 HTML 并收集诊断。
  * 支持富组件：`:::card{title="…"}` … `:::`（可嵌套，外层用更多冒号）。
  * @param markdown 文章 Markdown
  * @param options 主题 tokens 与诊断回调
- * @returns HTML 字符串，例如 `<h1>…</h1><p>…</p>`
  */
-export function markdownToHtml(markdown: string, options: MarkdownRenderOptions = {}): string {
+export function compileMarkdownBody(
+  markdown: string,
+  options: MarkdownRenderOptions = {},
+): MarkdownCompilation {
+  const nodes = parseComponents(markdown)
   const diagnostics: ComponentDiagnostic[] = []
+  const headings = collectHeadings(markdown)
   const ctx: RenderContext = {
     renderMarkdown: renderMarkdownSegment,
     renderChildren: () => '',
@@ -270,7 +287,7 @@ export function markdownToHtml(markdown: string, options: MarkdownRenderOptions 
     componentStyles: options.componentStyles,
     userComponents: options.userComponents,
     palette: buildPalette(options.theme ?? DEFAULT_TOKENS),
-    headings: collectHeadings(markdown),
+    headings,
     diagnostics,
   }
   // 注入递归渲染能力（含嵌套组件），避免 components ↔ core 的循环依赖。
@@ -278,7 +295,18 @@ export function markdownToHtml(markdown: string, options: MarkdownRenderOptions 
   // 组件正文（:::card 内部等）同样走装饰注入，保持与主文档一致。
   const decorations = options.decorations ?? []
   ctx.renderMarkdown = (md: string) => renderMarkdownSegment(md, decorations)
-  const html = renderDocument(markdown, ctx)
+  const html = renderNodes(nodes, ctx)
   if (options.onDiagnostic) for (const d of diagnostics) options.onDiagnostic(d)
-  return html
+  return { html, nodes, diagnostics, headings }
+}
+
+/**
+ * 把 Markdown 字符串转换为 HTML 片段（不含根容器）。
+ * 支持富组件：`:::card{title="…"}` … `:::`（可嵌套，外层用更多冒号）。
+ * @param markdown 文章 Markdown
+ * @param options 主题 tokens 与诊断回调
+ * @returns HTML 字符串，例如 `<h1>…</h1><p>…</p>`
+ */
+export function markdownToHtml(markdown: string, options: MarkdownRenderOptions = {}): string {
+  return compileMarkdownBody(markdown, options).html
 }

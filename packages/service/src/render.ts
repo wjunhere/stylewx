@@ -1,9 +1,7 @@
-import { renderMarkdownToHtml } from '@stylewx/core'
+import { compileMarkdown, InvalidThemeError } from '@stylewx/core'
 import { userComponentMap } from './component-store.js'
-import { validateTheme } from '@stylewx/theme'
 import type { Theme } from '@stylewx/theme'
-import { parseComponents } from '@stylewx/components'
-import type { ComponentDiagnostic, UserComponentDef } from '@stylewx/components'
+import type { ComponentDiagnostic, ComponentNode, UserComponentDef } from '@stylewx/components'
 import { validateHtml } from '@stylewx/validator'
 import type { ValidationReport } from '@stylewx/validator'
 import { renderIphonePreview } from '@stylewx/preview'
@@ -20,7 +18,6 @@ export interface RenderPreviewResult {
   screenshotPng?: Buffer
 }
 
-/** 校验主题并返回校验后的主题；不合法时抛出统一错误。 */
 /** 取用户自定义组件表：显式传入优先，否则读本地组件库。 */
 function safeUserComponents(
   explicit?: Record<string, UserComponentDef>,
@@ -30,17 +27,67 @@ function safeUserComponents(
   return Object.keys(map).length > 0 ? map : undefined
 }
 
-function assertValidTheme(theme: Theme): Theme {
-  const themeCheck = validateTheme(theme)
-  if (!themeCheck.ok || !themeCheck.theme) {
-    const detail = themeCheck.issues.map((i) => `${i.path}: ${i.message}`).join('；')
-    throw serviceError(
-      'invalid_theme',
-      `主题不合法：${detail}`,
-      '请用符合主题 Schema 的 JSON 传入 theme，或先用 generate_theme 生成主题。',
-    )
+/** renderPreview / renderFragment 共享的编译产物：同一轮解析、校验与诊断。 */
+interface CompiledRender {
+  html: string
+  theme: Theme
+  validation: ValidationReport
+  diagnostics: ComponentDiagnostic[]
+  components: { name: string; props: Record<string, string> }[]
+}
+
+/**
+ * 预览与片段共用的唯一编译入口：主题校验、组件树解析（仅一次）、
+ * Mermaid 替换、HTML 校验与组件清单都基于同一份编译结果，不做全局缓存。
+ */
+async function compileRender(
+  markdown: string,
+  theme: Theme,
+  options: { userComponents?: Record<string, UserComponentDef> },
+): Promise<CompiledRender> {
+  let compiled
+  try {
+    compiled = compileMarkdown(markdown, theme, {
+      userComponents: safeUserComponents(options.userComponents),
+    })
+  } catch (error) {
+    if (error instanceof InvalidThemeError) {
+      const detail = error.issues.map((i) => `${i.path}: ${i.message}`).join('；')
+      throw serviceError(
+        'invalid_theme',
+        `主题不合法：${detail}`,
+        '请用符合主题 Schema 的 JSON 传入 theme，或先用 generate_theme 生成主题。',
+      )
+    }
+    throw error
   }
-  return themeCheck.theme
+  // :::mermaid 占位 → <img>（Chromium 出图，落本地资产库）；在校验之前做，
+  // 校验的才是真正会发布的 HTML。
+  const mermaid = await inlineMermaidDiagrams(compiled.html)
+  const diagnostics: ComponentDiagnostic[] = [...(compiled.diagnostics ?? [])]
+  if (mermaid.failed.length) {
+    for (const f of mermaid.failed) {
+      diagnostics.push({ component: 'mermaid', message: f.reason, level: 'error' })
+    }
+  }
+  const validation = validateHtml(mermaid.html)
+  // 复用同一次解析的组件树，不再对 Markdown 二次 parseComponents。
+  const components = compiled.nodes
+    .filter((node): node is ComponentNode => node.type === 'component')
+    .map((node) => ({ name: node.name, props: { ...node.props } }))
+
+  return { html: mermaid.html, theme: compiled.theme, validation, diagnostics, components }
+}
+
+/** 截图失败不致命：保留 HTML 与校验结果，仅省略截图。 */
+async function tryScreenshot(html: string): Promise<Buffer | undefined> {
+  try {
+    const { png } = await renderIphonePreview(html)
+    return png
+  } catch (error) {
+    void error
+    return undefined
+  }
 }
 
 /**
@@ -52,38 +99,17 @@ export async function renderPreview(
   theme: Theme,
   options: { includeScreenshot?: boolean; userComponents?: Record<string, UserComponentDef> } = {},
 ): Promise<RenderPreviewResult> {
-  const safeTheme = assertValidTheme(theme)
-
-  const { html: rawHtml, diagnostics: rawDiagnostics } = renderMarkdownToHtml(markdown, safeTheme, {
-    userComponents: safeUserComponents(options.userComponents),
-  })
-  // :::mermaid 占位 → <img>（Chromium 出图，落本地资产库）；在校验之前做，
-  // 校验的才是真正会发布的 HTML。
-  const mermaid = await inlineMermaidDiagrams(rawHtml)
-  const html = mermaid.html
-  const diagnostics: ComponentDiagnostic[] = [...(rawDiagnostics ?? [])]
-  if (mermaid.failed.length) {
-    for (const f of mermaid.failed) {
-      diagnostics.push({ component: 'mermaid', message: f.reason, level: 'error' })
-    }
-  }
-  const validation = validateHtml(html)
-
+  const compiled = await compileRender(markdown, theme, { userComponents: options.userComponents })
   const result: RenderPreviewResult = {
-    html,
-    theme: safeTheme,
-    validation,
-    diagnostics,
+    html: compiled.html,
+    theme: compiled.theme,
+    validation: compiled.validation,
+    diagnostics: compiled.diagnostics,
   }
 
   if (options.includeScreenshot !== false) {
-    try {
-      const { png } = await renderIphonePreview(html)
-      result.screenshotPng = png
-    } catch (error) {
-      // 截图失败不致命：保留 HTML 与校验结果，仅提示。
-      void error
-    }
+    const png = await tryScreenshot(compiled.html)
+    if (png) result.screenshotPng = png
   }
 
   return result
@@ -118,39 +144,18 @@ export async function renderFragment(
   theme: Theme,
   options: RenderFragmentOptions = {},
 ): Promise<RenderFragmentResult> {
-  const safeTheme = assertValidTheme(theme)
-  const { html: rawHtml, diagnostics: rawDiagnostics } = renderMarkdownToHtml(markdown, safeTheme, {
-    userComponents: safeUserComponents(options.userComponents),
-  })
-  const mermaid = await inlineMermaidDiagrams(rawHtml)
-  const html = mermaid.html
-  const diagnostics: ComponentDiagnostic[] = [...(rawDiagnostics ?? [])]
-  if (mermaid.failed.length) {
-    for (const f of mermaid.failed) {
-      diagnostics.push({ component: 'mermaid', message: f.reason, level: 'error' })
-    }
-  }
-  const validation = validateHtml(html)
-
-  const components = parseComponents(markdown)
-    .filter((node) => node.type === 'component')
-    .map((node) => ({ name: node.name, props: { ...node.props } }))
-
+  const compiled = await compileRender(markdown, theme, { userComponents: options.userComponents })
   const result: RenderFragmentResult = {
-    theme: safeTheme,
-    validation,
-    diagnostics,
-    components,
+    theme: compiled.theme,
+    validation: compiled.validation,
+    diagnostics: compiled.diagnostics,
+    components: compiled.components,
   }
-  if (options.includeHtml) result.html = html
+  if (options.includeHtml) result.html = compiled.html
 
   if (options.includeScreenshot !== false) {
-    try {
-      const { png } = await renderIphonePreview(html)
-      result.screenshotPng = png
-    } catch (error) {
-      void error
-    }
+    const png = await tryScreenshot(compiled.html)
+    if (png) result.screenshotPng = png
   }
 
   return result

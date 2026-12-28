@@ -8,9 +8,9 @@ import {
   compileThemeToCss,
   validateTheme,
 } from '@stylewx/theme'
-import type { Theme } from '@stylewx/theme'
-import { markdownToHtml } from './markdown.js'
-import type { ComponentDiagnostic, UserComponentDef } from '@stylewx/components'
+import type { Theme, ThemeIssue } from '@stylewx/theme'
+import { compileMarkdownBody } from './markdown.js'
+import type { ComponentDiagnostic, RenderNode, UserComponentDef } from '@stylewx/components'
 
 export interface RenderResult {
   /** 最终可直接粘贴进微信公众号的 HTML：全部样式已内联，无 <style>/<link>/class 依赖。 */
@@ -56,10 +56,68 @@ export interface RenderOptions {
   userComponents?: Record<string, UserComponentDef>
 }
 
+/** 主题校验失败时抛出，携带结构化 issues 供上层转成各自的错误格式。 */
+export class InvalidThemeError extends Error {
+  readonly issues: ThemeIssue[]
+
+  constructor(issues: ThemeIssue[]) {
+    const detail = issues.map((i) => `${i.path}: ${i.message}`).join('；')
+    super(`主题不合法，无法渲染：${detail}`)
+    this.name = 'InvalidThemeError'
+    this.issues = issues
+  }
+}
+
+/** 统一渲染编译结果：HTML、主题校验、组件树与诊断来自同一轮编译。 */
+export interface RenderCompilation extends RenderResult {
+  /** 解析一次的组件/Markdown 节点树；供调用方只读复用，不会二次解析。 */
+  nodes: RenderNode[]
+}
+
+/**
+ * 编译一篇 Markdown：主题校验 + 组件树解析（仅一次）+ 组件渲染 + 样式内联。
+ * 调用方复用返回的 `nodes` / `diagnostics` / `theme`，不要再次解析正文。
+ * @param markdown 文章 Markdown
+ * @param theme 待校验的主题
+ * @param options 额外选项（用户自定义组件）
+ */
+export function compileMarkdown(
+  markdown: string,
+  theme: Theme,
+  options: RenderOptions = {},
+): RenderCompilation {
+  const validation = validateTheme(theme)
+  if (!validation.ok || !validation.theme) {
+    throw new InvalidThemeError(validation.issues)
+  }
+  const safeTheme = validation.theme
+
+  const body = compileMarkdownBody(markdown, {
+    theme: safeTheme.tokens,
+    componentStyles: safeTheme.components,
+    userComponents: options.userComponents,
+    decorations: safeTheme.decorations,
+  })
+  // 有 :::canvas 时页边距由画布接管（组件会输出 data-swx="canvas" 标记）。
+  const hasCanvas = body.html.includes('data-swx="canvas"')
+  const baseStyle = compileRootBaseStyle(safeTheme, { hasCanvas })
+  // 注意：主题的 fontFamily 常带双引号（如 Georgia, "Songti SC"），
+  // 不转义会截断 style 属性，导致根节点的 font-size/color/line-height 全部丢失。
+  const wrapped = `<section style="${escapeAttribute(baseStyle)}">${body.html}</section>`
+  const html = juice(wrapped, juiceOptions(safeTheme))
+
+  return {
+    html,
+    theme: safeTheme,
+    diagnostics: body.diagnostics.length ? body.diagnostics : undefined,
+    nodes: body.nodes,
+  }
+}
+
 /**
  * 渲染一篇 Markdown 为微信兼容的内联样式 HTML。
  * @param markdown 文章 Markdown
- * @param theme 已通过 themeSchema 校验的主题
+ * @param theme 待校验的主题
  * @param options 额外选项（用户自定义组件）
  */
 export function renderMarkdownToHtml(
@@ -67,28 +125,6 @@ export function renderMarkdownToHtml(
   theme: Theme,
   options: RenderOptions = {},
 ): RenderResult {
-  const validation = validateTheme(theme)
-  if (!validation.ok || !validation.theme) {
-    const detail = validation.issues.map((i) => `${i.path}: ${i.message}`).join('；')
-    throw new Error(`主题不合法，无法渲染：${detail}`)
-  }
-  const safeTheme = validation.theme
-
-  const diagnostics: ComponentDiagnostic[] = []
-  const bodyHtml = markdownToHtml(markdown, {
-    theme: safeTheme.tokens,
-    componentStyles: safeTheme.components,
-    userComponents: options.userComponents,
-    decorations: safeTheme.decorations,
-    onDiagnostic: (d) => diagnostics.push(d),
-  })
-  // 有 :::canvas 时页边距由画布接管（组件会输出 data-swx="canvas" 标记）。
-  const hasCanvas = bodyHtml.includes('data-swx="canvas"')
-  const baseStyle = compileRootBaseStyle(safeTheme, { hasCanvas })
-  // 注意：主题的 fontFamily 常带双引号（如 Georgia, "Songti SC"），
-  // 不转义会截断 style 属性，导致根节点的 font-size/color/line-height 全部丢失。
-  const wrapped = `<section style="${escapeAttribute(baseStyle)}">${bodyHtml}</section>`
-  const html = juice(wrapped, juiceOptions(safeTheme))
-
-  return { html, theme: safeTheme, diagnostics: diagnostics.length ? diagnostics : undefined }
+  const { html, theme: safeTheme, diagnostics } = compileMarkdown(markdown, theme, options)
+  return { html, theme: safeTheme, diagnostics }
 }
