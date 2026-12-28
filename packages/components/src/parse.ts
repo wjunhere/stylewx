@@ -15,6 +15,7 @@
  * 代码围栏（``` / ~~~）内的 `:::` 不会被解析。
  */
 import type { ComponentNode, RenderNode } from './types.js'
+import { allowsTrailingTitle } from './registry.js'
 
 /** 开启行：至少 3 个冒号 + 组件名 + 可选 {props} + 可选尾随标题。 */
 const OPEN_RE = /^[ \t]{0,3}(:{3,})\s*([a-zA-Z][a-zA-Z0-9-]*)(?:\s*\{([^}]*)\})?\s*(.*)$/
@@ -22,8 +23,6 @@ const OPEN_RE = /^[ \t]{0,3}(:{3,})\s*([a-zA-Z][a-zA-Z0-9-]*)(?:\s*\{([^}]*)\})?
 const CLOSE_RE = /^[ \t]{0,3}(:{3,})\s*$/
 /** 代码围栏。 */
 const FENCE_RE = /^\s{0,3}(```|~~~)/
-/** 允许「:::type 标题」尾随写法的旧式提示框别名。 */
-const CALLOUT_ALIASES = new Set(['callout', 'info', 'tip', 'important', 'warning', 'danger', 'success', 'note'])
 
 interface Frame {
   name: string
@@ -131,10 +130,10 @@ export function parseComponents(markdown: string): RenderNode[] {
       const name = (openMatch[2] ?? '').toLowerCase()
       const props = parseProps(openMatch[3])
       const trailing = (openMatch[4] ?? '').trim()
-      // 只有 callout 系列允许「:::warning 标题」这种尾随标题写法。
+      // 只有声明了 trailingTitle 的组件（callout 系列）允许「:::warning 标题」这种尾随标题写法。
       // 其它组件带尾随文本说明这多半是行内误写（例如一行写了多个 :::badge），
       // 此时不当作组件开启，避免把后续整段内容吞进组件里。
-      if (trailing && !CALLOUT_ALIASES.has(name)) {
+      if (trailing && !allowsTrailingTitle(name)) {
         current().buf.push(line)
         current().raw.push(line)
         return

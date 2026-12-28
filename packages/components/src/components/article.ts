@@ -1,6 +1,7 @@
 /**
  * 文章级组件：cover（封面头图）/ end-card（结尾卡片）。
  */
+import { defineComponent, renderersOf, TONE_CHOICES } from '../definition.js'
 import { css, escapeHtml, prop } from '../style.js'
 import { resolveTone, scrim } from '../palette.js'
 import { svgAnimate, svgRect, svgRoot, svgText } from '../svg.js'
@@ -160,8 +161,45 @@ function renderEndCard(node: ComponentNode, ctx: RenderContext): string {
     `</section>`
 }
 
-export const articleComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {
-  cover: renderCover,
-  'end-card': renderEndCard,
-  follow: renderEndCard,
-}
+export const coverDefinition = defineComponent({
+  name: 'cover',
+  category: 'article',
+  summary: '封面头图：大标题 + 副标题 + 作者日期，可配背景图。',
+  example: `:::cover{title="组件库上线了" subtitle="RICH COMPONENTS" author="stylewx" date="2025-09" image="https://example.com/cover.jpg"}
+:::`,
+  props: [
+    { name: 'title', type: 'text', description: '主标题' },
+    { name: 'subtitle', type: 'text', description: '副标题' },
+    { name: 'author', type: 'text', description: '作者' },
+    { name: 'date', type: 'text', description: '日期' },
+    { name: 'image', type: 'url', description: '背景图（缺省用主题渐变）' },
+    { name: 'height', type: 'number', description: '高度（viewBox 单位）', default: '220' },
+    { name: 'tone', type: TONE_CHOICES, description: '无背景图时的配色', default: 'primary' },
+  ],
+  body: 'props',
+  selfContained: true,
+  render: renderCover,
+})
+
+export const endCardDefinition = defineComponent({
+  name: 'end-card',
+  category: 'article',
+  summary: '结尾卡片：感谢阅读 / 下期预告 / 关注引导。',
+  example: `:::end-card{title="感谢阅读" footer="stylewx · 让排版自动化"}
+如果这篇对你有帮助，欢迎**转发**给同事。
+:::`,
+  props: [
+    { name: 'title', type: 'text', description: '标题', default: '感谢阅读' },
+    { name: 'text', type: 'text', description: '正文（缺省取组件正文）' },
+    { name: 'footer', type: 'text', description: '底部小字' },
+    { name: 'tone', type: TONE_CHOICES, description: '配色', default: 'primary' },
+  ],
+  aliases: ['follow'],
+  slots: ['title', 'text', 'footer'],
+  render: renderEndCard,
+})
+
+export const articleDefinitions = [coverDefinition, endCardDefinition]
+
+export const articleComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> =
+  renderersOf(articleDefinitions)

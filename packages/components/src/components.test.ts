@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parseComponents, parseProps } from './parse.js'
-import { renderDocument, renderNodes, extractHeadings, COMPONENT_NAMES } from './render.js'
+import { renderDocument, renderNodes, extractHeadings, COMPONENT_NAMES, COMPONENT_ALIASES } from './render.js'
 import { buildPalette } from './palette.js'
 import { contrastText, darken, lighten, mix, parseColor } from './color.js'
 import { measureEm, truncateEm, wrapText } from './text.js'
@@ -564,9 +564,17 @@ describe('组件样式覆盖（root / * / 语义槽位）', () => {
     hero: ':::hero{image="https://x/a.jpg" height="200px"}\n正文\n:::',
   }
 
+  function slotSample(name: string): string | undefined {
+    if (SLOT_SAMPLES[name]) return SLOT_SAMPLES[name]
+    const canonical = COMPONENT_ALIASES[name]
+    const base = canonical ? SLOT_SAMPLES[canonical] : undefined
+    if (!base) return undefined
+    return base.replace(new RegExp(`^(:{3,})${canonical}\\b`), `$1${name}`)
+  }
+
   it('登记表里的每个组件都有覆盖全部部位的测试样本（防止漏测）', () => {
     for (const name of Object.keys(COMPONENT_SLOTS)) {
-      expect(SLOT_SAMPLES[name], `COMPONENT_SLOTS.${name} 缺少样本`).toBeDefined()
+      expect(slotSample(name), `COMPONENT_SLOTS.${name} 缺少样本`).toBeDefined()
     }
   })
 
@@ -576,7 +584,7 @@ describe('组件样式覆盖（root / * / 语义槽位）', () => {
         if (slotName === 'root' || slotName === '*') continue
         const ctx = makeCtx()
         ctx.componentStyles = { [name]: { [slotName]: { 'letter-spacing': '7px' } } }
-        const html = render(SLOT_SAMPLES[name] ?? '', ctx)
+        const html = render(slotSample(name) ?? '', ctx)
         expect(html, `${name}.${slotName} 未命中（登记表与实现漂移）`).toContain('letter-spacing:7px')
       }
     }

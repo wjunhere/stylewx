@@ -2,6 +2,7 @@
  * 装饰类组件：divider / section-title / badge / callout / canvas / background。
  * 背景一律使用 CSS 渐变（`background-image` 实测在微信草稿 API 保留），不依赖外部图片。
  */
+import { defineComponent, renderersOf, TONE_CHOICES } from '../definition.js'
 import { css, escapeHtml, boolProp, prop } from '../style.js'
 import { resolveTone } from '../palette.js'
 import { svgAnimate, svgPath, svgRoot } from '../svg.js'
@@ -353,20 +354,138 @@ function measurePath(d: string): number {
   return Math.max(40, len)
 }
 
-export const decorComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {
-  divider: renderDivider,
-  'section-title': renderSectionTitle,
-  badge: renderBadge,
-  callout: renderCallout,
-  canvas: renderCanvas,
-  background: renderBackground,
-  draw: renderDraw,
-  // 旧语法别名：:::info / :::tip / :::warning …
-  info: renderCallout,
-  tip: renderCallout,
-  important: renderCallout,
-  warning: renderCallout,
-  danger: renderCallout,
-  success: renderCallout,
-  note: renderCallout,
-}
+export const dividerDefinition = defineComponent({
+  name: 'divider',
+  category: 'decor',
+  summary: '分割线：直线 / 圆点 / 波浪 / 渐变 / 带文字。',
+  example: `:::divider{style="wave" tone="primary"}
+:::`,
+  props: [
+    { name: 'style', type: 'line | dot | wave | gradient', description: '样式', default: 'line' },
+    { name: 'text', type: 'text', description: '居中文字（有文字时渲染为左右夹线）' },
+    { name: 'tone', type: TONE_CHOICES, description: '配色', default: 'primary' },
+  ],
+  body: 'props',
+  selfContained: true,
+  render: renderDivider,
+})
+
+export const sectionTitleDefinition = defineComponent({
+  name: 'section-title',
+  category: 'decor',
+  summary: '章节标题：大号序号 + 标题 + 渐变下划线 + 副标题。',
+  example: `:::section-title{index="01" title="为什么要做组件库" subtitle="WHY COMPONENTS" align="left"}
+:::`,
+  props: [
+    { name: 'index', type: 'text', description: '序号，如 01' },
+    { name: 'title', type: 'text', description: '标题' },
+    { name: 'subtitle', type: 'text', description: '副标题' },
+    { name: 'align', type: 'left | center', description: '对齐', default: 'left' },
+    { name: 'tone', type: TONE_CHOICES, description: '配色', default: 'primary' },
+  ],
+  slots: ['index', 'title', 'underline', 'subtitle'],
+  body: 'props',
+  selfContained: true,
+  render: renderSectionTitle,
+})
+
+export const badgeDefinition = defineComponent({
+  name: 'badge',
+  category: 'decor',
+  summary: '标签 / 徽章，可实心或描边。',
+  example: `:::badge{text="新功能" tone="success"}
+:::`,
+  props: [
+    { name: 'text', type: 'text', description: '标签文字' },
+    { name: 'tone', type: TONE_CHOICES, description: '配色', default: 'primary' },
+    { name: 'outline', type: 'boolean', description: '描边样式', default: 'false' },
+    { name: 'block', type: 'boolean', description: '独占一行', default: 'false' },
+  ],
+  body: 'props',
+  selfContained: true,
+  render: renderBadge,
+})
+
+export const calloutDefinition = defineComponent({
+  name: 'callout',
+  category: 'decor',
+  summary: '提示框，兼容旧写法 :::warning / :::tip / :::info 等。',
+  example: `:::callout{type="warning" title="注意"}
+正文会继续按 Markdown 渲染。
+:::`,
+  props: [
+    { name: 'type', type: 'info | tip | important | warning | danger | success | note', description: '类型', default: 'info' },
+    { name: 'title', type: 'text', description: '标题' },
+    { name: 'icon', type: 'emoji/文字', description: '自定义图标' },
+  ],
+  aliases: ['info', 'tip', 'important', 'warning', 'danger', 'success', 'note'],
+  slots: ['title', 'body'],
+  trailingTitle: true,
+  render: renderCallout,
+})
+
+export const backgroundDefinition = defineComponent({
+  name: 'background',
+  category: 'decor',
+  summary: '局部背景块：柔和底色 / 渐变 / 实色 / 描边。',
+  example: `:::background{tone="primary" variant="gradient"}
+被背景包住的正文。
+:::`,
+  props: [
+    { name: 'tone', type: TONE_CHOICES, description: '配色', default: 'primary' },
+    { name: 'variant', type: 'soft | gradient | solid | outline', description: '背景样式', default: 'soft' },
+    { name: 'padding', type: 'css 长度', description: '内边距', default: '14px 16px' },
+  ],
+  render: renderBackground,
+})
+
+export const canvasDefinition = defineComponent({
+  name: 'canvas',
+  category: 'decor',
+  summary: '整篇画布：给全文套一层带纹理/渐变的背景。',
+  example: `::::canvas{tone="paper" padding="18px"}
+# 文章标题
+
+全文内容写在这里。
+
+:::card{title="注意"}
+组件可以嵌套在画布内。
+:::
+::::`,
+  props: [
+    { name: 'tone', type: 'paper | grid | dots | lines | diagonal | gradient', description: '背景样式', default: 'paper' },
+    { name: 'bg', type: 'css 颜色', description: '自定义底色（会覆盖 tone）' },
+    { name: 'padding', type: 'css 长度', description: '内边距', default: '16px' },
+  ],
+  notes: '纹理使用 CSS repeating-linear-gradient / radial-gradient 实现，不依赖外部图片。',
+  render: renderCanvas,
+})
+
+export const drawDefinition = defineComponent({
+  name: 'draw',
+  category: 'decor',
+  summary: '描边动画：下划线 / 波浪 / 对勾 / 圆圈，进入文章后自动绘制。',
+  example: `:::draw{shape="underline" tone="primary" text="重点在这里"}
+:::`,
+  props: [
+    { name: 'shape', type: 'underline | wave | check | circle', description: '图形', default: 'underline' },
+    { name: 'duration', type: 'css 时间', description: '动画时长', default: '1.6s' },
+    { name: 'loop', type: 'boolean', description: '是否循环播放', default: 'false' },
+    { name: 'text', type: 'text', description: '图形下方说明' },
+    { name: 'tone', type: TONE_CHOICES, description: '配色', default: 'primary' },
+  ],
+  render: renderDraw,
+})
+
+export const decorDefinitions = [
+  dividerDefinition,
+  sectionTitleDefinition,
+  badgeDefinition,
+  calloutDefinition,
+  canvasDefinition,
+  backgroundDefinition,
+  drawDefinition,
+]
+
+export const decorComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> =
+  renderersOf(decorDefinitions)

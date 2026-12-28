@@ -13,6 +13,7 @@
  * url(#…) / <marker> / <clipPath> 引用会全部失效；<img> 是微信最稳的图片通道，
  * 发布时 relocate 把本地资产 URL 搬到微信素材库（与用户上传的截图同一条已验证路径）。
  */
+import { defineComponent, renderersOf } from '../definition.js'
 import { css, escapeAttr, escapeHtml } from '../style.js'
 import type { ComponentNode, RenderContext } from '../types.js'
 
@@ -93,6 +94,25 @@ function renderMermaid(node: ComponentNode, ctx: RenderContext): string {
   })}">正在渲染 Mermaid 图…（首次渲染需数秒，同图之后走缓存）</section>`
 }
 
-export const mermaidComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {
-  mermaid: renderMermaid,
-}
+export const mermaidDefinition = defineComponent({
+  name: 'mermaid',
+  category: 'article',
+  summary: 'Mermaid 图：流程图 / 时序图 / 类图 / 甘特图 / 思维导图 / 饼图 / 状态图 / ER 图 / 时间线 / 用户旅程，渲染为图片发布。',
+  example: `:::mermaid{caption="发布流程"}
+graph TD
+  A[写文章] --> B{AI 排版}
+  B --> C[渲染预览]
+  C --> D[发布草稿箱]
+:::`,
+  props: [
+    { name: 'caption', type: 'text', description: '图注（可省略）' },
+  ],
+  notes: '正文就是 Mermaid 源码（与 mermaid.live 同语法）。渲染发生在服务端：Chromium 里跑官方 mermaid 出 PNG，发布时同其它图片一起搬运到微信素材库 —— SVG 原样发到微信会因 id 被剥离而裂图，所以这里必须走图片。',
+  body: 'raw',
+  render: renderMermaid,
+})
+
+export const mermaidDefinitions = [mermaidDefinition]
+
+export const mermaidComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> =
+  renderersOf(mermaidDefinitions)
