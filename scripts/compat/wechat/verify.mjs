@@ -6,10 +6,11 @@
  *   node scripts/compat/wechat/verify.mjs --dir <DIR> [--out <wechat.json>]
  *   node scripts/compat/wechat/verify.mjs --dir <DIR> --readback <真实读回.html|.json> \
  *     [--draft-id <既有草稿ID>] [--case <id> ...]
- *   node scripts/compat/wechat/verify.mjs --dir <DIR> --readback-dir <DIR> \
- *     [--readback-map <map.json>] [--draft-id <既有草稿ID>] [--case <id> ...]
+ *   node scripts/compat/wechat/verify.mjs --dir <DIR> --readback-map <map.json> \
+ *     [--draft-id <既有草稿ID>] [--case <id> ...]
  *
  * 约束：本工具绝不访问微信 API/浏览器/凭据；读回内容只能由调用者显式提供本地文件。
+ * `--draft-id` 只筛选/核对本地快照文件名或 JSON 元数据，不向微信查询；该能力未经真实读回实测。
  * 读回文件支持：
  *   - HTML 片段/整页（draft/get 的 content 或浏览器读回的正文 DOM）
  *   - JSON：`draft/get` 原始响应（news_item[0].content / media_id / title）或
@@ -37,9 +38,9 @@ function usage() {
 
 其它:
   --manifest <FILE>          默认 <DIR>/manifest.json
-  --out <FILE>               默认 <DIR>/wechat.json
+  --out <FILE>               默认 <DIR>/wechat.json；不得与 manifest / 样刊 HTML / 读回输入同路径
   --case <ID>                只核对指定 case（可重复 / 逗号分隔）
-  --draft-id <ID>            明确指定的既有草稿 ID（会对读回元数据/文件名核对，只输出脱敏哈希）
+  --draft-id <ID>            只筛选/核对本地快照文件名或元数据（不访问微信；尚未经真实读回验证；只输出脱敏哈希）
   --layer-dir <DIR>          相对于该目录记录证据里的读回路径（默认 --dir）
   --require-readback         存在 untested 时退出码 1（默认仅 fail 退出 1）
   --help                     显示本帮助
@@ -99,6 +100,7 @@ function main() {
     return
   }
 
+  const outPath = options.out ? resolve(options.out) : join(resolve(options.dir), 'wechat.json')
   let result
   try {
     result = runVerification({
@@ -110,13 +112,13 @@ function main() {
       readbackMap: options.readbackMap,
       draftId: options.draftId,
       caseIds: options.caseIds,
+      out: outPath,
     })
   } catch (error) {
     console.error(`✖ ${redactSensitive(error instanceof Error ? error.message : String(error))}`)
     process.exit(2)
   }
 
-  const outPath = options.out ? resolve(options.out) : join(resolve(options.dir), 'wechat.json')
   mkdirSync(dirname(outPath), { recursive: true })
   writeFileSync(outPath, result.json, 'utf8')
 

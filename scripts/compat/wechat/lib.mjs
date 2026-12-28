@@ -174,6 +174,23 @@ export function assertRedacted(text) {
   }
 }
 
+function pathKey(filePath) {
+  const abs = resolve(String(filePath))
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
+/** 输出文件不得与样刊 HTML / manifest / 读回输入同路径，避免覆盖输入证据。 */
+export function assertOutputPathNotInput(outputPath, inputPaths) {
+  if (!outputPath) return
+  const outKey = pathKey(outputPath)
+  for (const input of inputPaths ?? []) {
+    if (!input) continue
+    if (pathKey(input) === outKey) {
+      throw new Error(`输出路径不得覆盖样刊或读回输入：${basename(String(outputPath))}`)
+    }
+  }
+}
+
 // ---------------------------------------------------------------- HTML 分析
 
 function camelKey(name) {
@@ -1501,6 +1518,32 @@ export function runVerification(options) {
     readbackMap: options.readbackMap ? resolve(options.readbackMap) : null,
   }
   const caches = {}
+  const protectedInputs = [manifest.absPath, ...manifest.cases.map((caseDef) => caseDef.htmlPath)]
+  if (normalizedOptions.readback) protectedInputs.push(normalizedOptions.readback)
+  if (normalizedOptions.readbackMap) {
+    protectedInputs.push(normalizedOptions.readbackMap)
+    const map = loadReadbackMap(normalizedOptions.readbackMap, { baseDir: dir })
+    caches.map = map
+    for (const entry of map.byKey.values()) protectedInputs.push(entry.file)
+  }
+  if (normalizedOptions.readbackDir) {
+    protectedInputs.push(normalizedOptions.readbackDir)
+    const stems = new Set()
+    for (const caseDef of manifest.cases) {
+      stems.add(caseDef.id)
+      if (caseDef.draftId) stems.add(caseDef.draftId)
+    }
+    if (options.draftId) stems.add(options.draftId)
+    for (const stem of stems) {
+      for (const suffix of ['.json', '.html', '.htm', '.readback.json', '.readback.html', '.readback.htm']) {
+        protectedInputs.push(join(normalizedOptions.readbackDir, `${stem}${suffix}`))
+      }
+    }
+  }
+  for (const caseDef of manifest.cases) {
+    if (caseDef.readback) protectedInputs.push(resolve(dir, caseDef.readback))
+  }
+  if (options.out) assertOutputPathNotInput(resolve(options.out), protectedInputs)
   const cases = selectedCases.map((caseDef) => ({
     originalHtml: caseDef.html,
     ...evaluateCase(caseDef, normalizedOptions, caches),
