@@ -19,7 +19,6 @@ import {
   packBrand,
   publishDraft,
   renderPreview,
-  resolveLocalImage,
   resolveTheme,
   validateArticle,
   validateBundle,
@@ -41,6 +40,7 @@ const generateBody = z.object({
   prompt: z.string().optional(),
   article: z.string().optional(),
   baseTheme: z.string().optional(),
+  save: z.boolean().optional(),
 })
 
 const renderBody = z.object({
@@ -203,6 +203,7 @@ export function createApp(deps: ApiDeps = {}): Hono {
         errorDetail: result.errorDetail,
         analysis: result.analysis,
         previewPngB64: result.previewPng ? result.previewPng.toString('base64') : undefined,
+        ...(result.saved !== undefined ? { saved: result.saved } : {}),
       })
     } catch (error) {
       return respondError(c, errorObjectFrom(error))
@@ -256,8 +257,8 @@ export function createApp(deps: ApiDeps = {}): Hono {
         coverImage: body.data.coverImage,
         contentSourceUrl: body.data.contentSourceUrl,
         needOpenComment: body.data.needOpenComment,
-        // 封面可能是品牌包内相对路径（assets/cover.png）—— 与正文图片一样需要解析成本地字节
-        resolveLocal: (src) => resolveLocalImage(src, body.data.brand ? { brand: body.data.brand } : undefined),
+        // 封面可能是品牌包内相对路径（assets/cover.png）；相对路径基准交给 service 统一解析
+        brand: body.data.brand,
       })
       if (result && typeof result === 'object' && 'error' in result) {
         const err = (result as ServiceError).error

@@ -13,6 +13,7 @@ import {
 import type { Theme } from '@stylewx/theme'
 import { analyzeArticle } from './analyze.js'
 import { renderPreview } from './render.js'
+import { saveTheme } from './theme-store.js'
 import type { LlmClient, LlmMessage } from './llm.js'
 
 export interface GenerateThemeParams {
@@ -22,6 +23,8 @@ export interface GenerateThemeParams {
   prompt?: string
   /** 基础主题名（在预置主题基础上微调）。 */
   baseTheme?: string
+  /** 是否把生成结果保存进本地主题库（~/.stylewx/themes.json）。默认 false。 */
+  save?: boolean
 }
 
 export interface GenerateThemeResult {
@@ -42,6 +45,8 @@ export interface GenerateThemeResult {
   }
   /** 用该主题渲染内置示例文章的截图（若已安装 Chromium）。 */
   previewPng?: Buffer
+  /** 本次是否已保存进本地主题库（仅在调用方传了 save 时出现）。 */
+  saved?: boolean
 }
 
 const MAX_REPAIRS = 2
@@ -265,6 +270,12 @@ export async function generateTheme(
     // ignore
   }
 
+  let saved = false
+  if (params.save) {
+    saveTheme(theme)
+    saved = true
+  }
+
   return {
     theme,
     fallback,
@@ -272,6 +283,7 @@ export async function generateTheme(
     errorDetail: fallback ? errorDetail || '主题生成多次失败，已降级为预置主题。' : undefined,
     analysis,
     previewPng,
+    ...(params.save !== undefined ? { saved } : {}),
   }
 }
 

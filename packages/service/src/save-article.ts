@@ -2,7 +2,7 @@
  * 把最终 Markdown 落盘，并返回可直接打开的本地编辑器地址。
  * 这是「agent 生成 → 人在编辑器里微调」的交接点。
  */
-import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { serviceError, serviceErrorSchema } from './errors.js'
 import { atomicWrite, withFileLock } from './storage.js'
@@ -56,6 +56,57 @@ export function editorBaseUrl(): string {
 export function isInside(root: string, target: string): boolean {
   const rel = relative(root, target)
   return rel === '' || (!rel.startsWith('..' + sep) && rel !== '..' && !isAbsolute(rel))
+}
+
+export interface LoadArticleResult {
+  /** 读到的绝对路径。 */
+  path: string
+  /** 剥掉 front-matter 后的正文。 */
+  markdown: string
+  /** front-matter 标题或正文首个一级标题。 */
+  title: string
+  /** front-matter 里的主题名（可选）。 */
+  theme?: string
+}
+
+const MAX_ARTICLE_LOAD_BYTES = 4 * 1024 * 1024
+
+/**
+ * 读取文章根目录内的 Markdown 文件（编辑器 `load-file` 用）。
+ * 路径限制、体积上限、front-matter 剥离与标题推断都在这里，入口只做 HTTP 适配。
+ */
+export function loadArticleFile(requestedPath: string): LoadArticleResult {
+  const requested = typeof requestedPath === 'string' ? requestedPath : ''
+  if (!requested) {
+    throw serviceError('missing_path', '缺少 file 参数。', '用法：/editor/api/load-file?file=<绝对路径>')
+  }
+  const target = resolve(requested)
+  const root = articlesRoot()
+  if (!isInside(root, target)) {
+    throw serviceError(
+      'path_not_allowed',
+      `只能读取文章根目录内的文件：${root}`,
+      '可用环境变量 STYLEWX_ARTICLES_DIR 调整根目录。',
+    )
+  }
+  try {
+    const stat = statSync(target)
+    if (!stat.isFile()) throw new Error('不是普通文件')
+    if (stat.size > MAX_ARTICLE_LOAD_BYTES) {
+      throw serviceError('file_too_large', '文件超过 4MB。', '请选择更小的 Markdown 文件。')
+    }
+    const raw = readFileSync(target, 'utf8')
+    const { meta, body } = parseFrontMatter(raw)
+    const title = meta.title || (/^#\s+(.+)$/m.exec(body)?.[1] ?? '').trim()
+    return { path: target, markdown: body, title, theme: meta.theme }
+  } catch (error) {
+    if (serviceErrorSchema.safeParse(error).success) throw error
+    throw serviceError(
+      'load_failed',
+      `读取失败：${error instanceof Error ? error.message : String(error)}`,
+      '请确认路径存在、是文件且可读。',
+    )
+  }
 }
 
 /**

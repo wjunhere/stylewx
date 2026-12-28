@@ -1,7 +1,32 @@
 import { PRESET_THEMES, getPresetTheme, validateTheme } from '@stylewx/theme'
 import type { Theme } from '@stylewx/theme'
+import { buildPalette } from '@stylewx/components'
 import { serviceError } from './errors.js'
 import { listSavedThemes } from './theme-store.js'
+
+const PRESET_NAMES = new Set(PRESET_THEMES.map((theme) => theme.name))
+
+export type ThemeOrigin = 'preset' | 'saved'
+
+export type ThemeWithOrigin = Theme & { origin: ThemeOrigin }
+
+/** 主题来源判据：预置名单优先（主题库同名覆盖不改变预置身份）。 */
+export function themeOrigin(name: string): ThemeOrigin {
+  return PRESET_NAMES.has(name) ? 'preset' : 'saved'
+}
+
+/** 编辑器主题下拉需要的清单：每个主题附带 preset / saved 来源。 */
+export function listThemesWithOrigin(): { themes: ThemeWithOrigin[] } {
+  return {
+    themes: listThemes().themes.map((theme) => ({ ...theme, origin: themeOrigin(theme.name) })),
+  }
+}
+
+/** 无显式封面时用主题色生成渐变封面的两端色（publisher 的 coverPalette 口径）。 */
+export function themeCoverPalette(theme: Theme): { top: string; bottom: string } {
+  const palette = buildPalette(theme.tokens)
+  return { top: palette.primaryStrong, bottom: palette.primarySoft }
+}
 
 /**
  * 预置主题摘要。返回完整的主题对象（含 blocks），这样 Agent 可直接把它传给

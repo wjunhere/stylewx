@@ -3,11 +3,11 @@
  * 与组件库预览（previews.ts）对等：纯计算、一次性返回，不做截图不写文件。
  */
 import type { Theme, ThemeTokens } from '@stylewx/theme'
-import { PRESET_THEMES, validateTheme } from '@stylewx/theme'
+import { validateTheme } from '@stylewx/theme'
 import { renderMarkdownToHtml } from '@stylewx/core'
 import { buildPalette } from '@stylewx/components'
 import { serviceError } from './errors.js'
-import { listThemes } from './themes.js'
+import { listThemes, themeOrigin } from './themes.js'
 
 export interface ThemeSwatch {
   label: string
@@ -30,8 +30,6 @@ export interface RenderThemePreviewsOptions {
   /** 只渲染这些主题；缺省渲染全部。 */
   names?: string[]
 }
-
-const PRESET_NAMES = new Set(PRESET_THEMES.map((t) => t.name))
 
 /** `{{primaryColor}}` 这类 token 引用 → 实际色值。 */
 function resolveColor(value: string | undefined, tokens: ThemeTokens): string | undefined {
@@ -150,7 +148,7 @@ export function renderThemePreviews(options: RenderThemePreviewsOptions = {}): {
       return {
         name: safe.name,
         description: safe.description ?? '',
-        origin: PRESET_NAMES.has(safe.name) ? 'preset' : 'saved',
+        origin: themeOrigin(safe.name),
         swatches: themeSwatches(safe),
         font,
         html,
@@ -159,7 +157,7 @@ export function renderThemePreviews(options: RenderThemePreviewsOptions = {}): {
       return {
         name: safe.name,
         description: safe.description ?? '',
-        origin: PRESET_NAMES.has(safe.name) ? 'preset' : 'saved',
+        origin: themeOrigin(safe.name),
         swatches: themeSwatches(safe),
         font,
         html: `<p style="color:#b91c1c">渲染失败：${error instanceof Error ? error.message : String(error)}</p>`,
