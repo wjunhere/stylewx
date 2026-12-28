@@ -1,67 +1,19 @@
 /**
  * 组件分发与渲染。
  */
-import { mediaComponents } from './components/media.js'
-import { videoComponents } from './components/video.js'
-import { musicComponents } from './components/music.js'
-import { searchComponents } from './components/search.js'
-import { structureComponents } from './components/structure.js'
-import { decorComponents } from './components/decor.js'
-import { interactiveComponents } from './components/interactive.js'
-import { articleComponents } from './components/article.js'
-import { mermaidComponents } from './components/mermaid.js'
-import { posterComponents } from './components/poster.js'
 import { parseComponents } from './parse.js'
-import { COMPONENT_CATALOG } from './catalog.js'
 import { escapeAttr } from './style.js'
 import { ALL_SLOT, ROOT_SLOT, applyComponentStyles } from './overrides.js'
+import {
+  COMPONENT_ALIASES,
+  COMPONENT_NAMES,
+  COMPONENT_RENDERERS,
+  getComponentDefinition,
+} from './registry.js'
 import { renderUserComponent } from './user-component.js'
-import type { ComponentNode, ComponentRenderer, HeadingInfo, RenderContext, RenderNode } from './types.js'
+import type { ComponentNode, HeadingInfo, RenderContext, RenderNode } from './types.js'
 
-/** 全部已注册组件。 */
-export const COMPONENT_RENDERERS: Record<string, ComponentRenderer> = {
-  ...mediaComponents,
-  ...videoComponents,
-  ...musicComponents,
-  ...searchComponents,
-  ...structureComponents,
-  ...decorComponents,
-  ...interactiveComponents,
-  ...articleComponents,
-  ...mermaidComponents,
-  ...posterComponents,
-}
-
-/**
- * 旧语法别名 → 规范组件名。
- *
- * 别名与规范名共用同一个渲染器，所以**参数表也取规范名那份**：
- * `:::warning{type="warn"}` 的合法参数就是 callout 的。
- */
-export const COMPONENT_ALIASES: Record<string, string> = {
-  info: 'callout',
-  tip: 'callout',
-  important: 'callout',
-  warning: 'callout',
-  danger: 'callout',
-  success: 'callout',
-  note: 'callout',
-  follow: 'end-card',
-}
-
-/** 已注册的组件名（不含别名）。 */
-export const COMPONENT_NAMES: string[] = [
-  ...Object.keys(mediaComponents),
-  ...Object.keys(videoComponents),
-  ...Object.keys(musicComponents),
-  ...Object.keys(searchComponents),
-  ...Object.keys(structureComponents),
-  ...Object.keys(decorComponents).filter((n) => !(n in COMPONENT_ALIASES)),
-  ...Object.keys(interactiveComponents),
-  ...Object.keys(articleComponents).filter((n) => !(n in COMPONENT_ALIASES)),
-  ...Object.keys(mermaidComponents),
-  ...Object.keys(posterComponents),
-]
+export { COMPONENT_ALIASES, COMPONENT_NAMES, COMPONENT_RENDERERS }
 
 /**
  * 实例级样式覆盖（见 `overrides.ts`）：任何组件都能写 `style="a:b;c:d"`，不是「未知参数」。
@@ -71,17 +23,10 @@ export const COMPONENT_NAMES: string[] = [
  */
 const INSTANCE_STYLE_PROP = 'style'
 
-/** 内置组件的合法参数名（来自 `catalog.ts`，唯一事实来源）。首次使用时建表。 */
-let catalogPropNames: Map<string, string[]> | undefined
-
+/** 内置组件的合法参数名（来自声明式定义，唯一事实来源）。 */
 function propNamesFromCatalog(name: string): string[] | undefined {
-  if (!catalogPropNames) {
-    catalogPropNames = new Map()
-    for (const spec of COMPONENT_CATALOG) {
-      if (spec.props?.length) catalogPropNames.set(spec.name, spec.props.map((p) => p.name))
-    }
-  }
-  return catalogPropNames.get(COMPONENT_ALIASES[name] ?? name)
+  const props = getComponentDefinition(name)?.props
+  return props?.length ? props.map((p) => p.name) : undefined
 }
 
 /**
@@ -115,11 +60,6 @@ function reportUnknownProps(node: ComponentNode, ctx: RenderContext): void {
   }
 }
 
-/** 正文按原始文本保存的组件：结构化正文（`- 时间 | 内容`、表格、图片行）从 DOM 还原会失真。 */
-const RAW_BODY = new Set(['image', 'gallery', 'image-card', 'carousel', 'hscroll', 'vtext', 'fold', 'hero', 'timeline', 'steps', 'compare', 'reveal', 'mermaid'])
-/** 不使用正文、仅靠 props 的组件。 */
-const PROPS_ONLY = new Set(['divider', 'section-title', 'toc', 'progress', 'pulse', 'cover', 'badge', 'video', 'music', 'search'])
-
 /** props → URL 编码串（写进 data-swx-props，导入时精确还原）。 */
 function encodeProps(props: Record<string, string>): string {
   const params = new URLSearchParams()
@@ -132,7 +72,8 @@ function encodeProps(props: Record<string, string>): string {
  * 实测微信 draft/add → draft/get 会完整保留 data-* 属性（含 SVG 元素），因此发布后的文章同样可回导。
  */
 function markerAttrs(node: ComponentNode, isUserComponent = false): string {
-  const useSrc = isUserComponent || RAW_BODY.has(node.name) || PROPS_ONLY.has(node.name)
+  const bodyMode = getComponentDefinition(node.name)?.body ?? 'markdown'
+  const useSrc = isUserComponent || bodyMode === 'raw' || bodyMode === 'props'
   let attrs = ` data-swx="${escapeAttr(node.name)}"`
   const propsEnc = encodeProps(node.props)
   if (propsEnc) attrs += ` data-swx-props="${escapeAttr(propsEnc)}"`
@@ -180,15 +121,13 @@ function injectMarker(html: string, node: ComponentNode, isUserComponent = false
   return html.slice(0, leading) + patched
 }
 
-/** 不消费正文的自包含组件：若被写入正文，多半是漏写闭合 `:::`，给出诊断。 */
-const SELF_CONTAINED = new Set(['toc', 'divider', 'section-title', 'badge', 'progress', 'pulse', 'cover'])
-
 /** 渲染单个组件节点。 */
 export function renderComponent(node: ComponentNode, ctx: RenderContext): string {
   const builtin = COMPONENT_RENDERERS[node.name]
   const userDef = builtin ? undefined : ctx.userComponents?.[node.name]
   const renderer = builtin
-  if (renderer && SELF_CONTAINED.has(node.name) && node.body.trim()) {
+  const definition = renderer ? getComponentDefinition(node.name) : undefined
+  if (renderer && definition?.selfContained && node.body.trim()) {
     ctx.diagnostics.push({
       level: 'warning',
       component: node.name,

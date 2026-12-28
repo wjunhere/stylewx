@@ -18,6 +18,7 @@
  *      所以「画中叠三角」不用绝对定位，而是整块用一个 `<svg>` 画（与 carousel 同路数）。
  *   2. 不用 `filter`（同理被裁）。光晕/阴影一律不画。
  */
+import { defineComponent, renderersOf } from '../definition.js'
 import { escapeAttr, escapeHtml, css, prop, boolProp } from '../style.js'
 import { svgRoot } from '../svg.js'
 import type { ComponentNode, RenderContext } from '../types.js'
@@ -81,6 +82,31 @@ function renderVideo(node: ComponentNode, ctx: RenderContext): string {
   return `<section${mark} style="${css({ margin: `0 0 ${palette.blockGap}` })}">${body}</section>${cap}`
 }
 
-export const videoComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {
-  video: renderVideo,
-}
+export const videoDefinition = defineComponent({
+  name: 'video',
+  category: 'image',
+  summary: '视频占位块：标出「此处该有视频」。真视频发布后到公众号「视频 → 本地上传」放。',
+  example: `:::video{src="https://example.com/cover.jpg" title="视频标题" caption="图注"}
+:::`,
+  props: [
+    { name: 'src', type: 'url', description: '封面图地址（占位显示这张图 + 播放三角；发布时自动搬运到素材库）' },
+    { name: 'title', type: 'text', description: '视频标题（写进占位标记，便于发布脚本 `--video` 定位）' },
+    { name: 'caption', type: 'text', description: '图注' },
+    { name: 'vid', type: 'text', description: '已插入真视频后的 vid（可选，仅作记录标记，不影响渲染）' },
+    { name: 'hint', type: 'text', description: '无封面时显示的提示语', default: '视频将在发布时由编辑器插入' },
+    { name: 'show-hint', type: 'boolean', description: '无封面时是否显示提示语', default: 'true' },
+  ],
+  notes:
+    '微信正文无法通过 API 写入可播放的视频（实测：mpvideo 存活但渲染成 0×0，iframe/videosnap 直接被删）。' +
+    '本组件只出占位块，并写入 data-swx-video / data-swx-video-title 标记，供发布脚本定位。' +
+    '真视频在公众号编辑器点「视频 → 本地上传」放置（原生文件选择器，扩展驱动不了；' +
+    'cua-driver 能自动填路径，但「打开」那一下必须人按）。' +
+    '注意 API（add_material?type=video）传的视频微信标为「限菜单/自动回复」，在正文里永远是禁用态。详见 docs/DESIGN.md §20.10。',
+  body: 'props',
+  render: renderVideo,
+})
+
+export const videoDefinitions = [videoDefinition]
+
+export const videoComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> =
+  renderersOf(videoDefinitions)

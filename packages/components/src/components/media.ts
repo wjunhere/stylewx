@@ -2,6 +2,7 @@
  * 图片类组件：image / gallery / image-card / carousel。
  * 图片 URL 保持原样输出，发布时由 publisher 统一搬运到微信素材库。
  */
+import { defineComponent, renderersOf } from '../definition.js'
 import { escapeAttr, escapeHtml, css, prop, boolProp, lengthOf, numProp, ratioOf } from '../style.js'
 import { scrim } from '../palette.js'
 import { svgAnimate, svgRoot } from '../svg.js'
@@ -359,9 +360,87 @@ function renderCarousel(node: ComponentNode, ctx: RenderContext): string {
   return `<section style="${css({ margin: `0 0 ${palette.blockGap}` })}">${svg}${captionHtml}</section>`
 }
 
-export const mediaComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {
-  image: renderImage,
-  gallery: renderGallery,
-  'image-card': renderImageCard,
-  carousel: renderCarousel,
-}
+export const imageDefinition = defineComponent({
+  name: 'image',
+  category: 'image',
+  summary: '单张图片，支持图注条、圆角、阴影、点击跳转。',
+  example: `:::image{src="https://example.com/a.jpg" caption="图注文字" caption-position="bar" rounded="true"}
+:::`,
+  props: [
+    { name: 'src', type: 'url', description: '图片地址（发布时会自动搬运到微信素材库）' },
+    { name: 'caption', type: 'text', description: '图注' },
+    { name: 'caption-position', type: 'bar | overlay | none', description: '图注样式，bar=底部色条，overlay=贴底图注条', default: 'bar' },
+    { name: 'rounded', type: 'boolean', description: '是否圆角', default: 'true' },
+    { name: 'shadow', type: 'boolean', description: '是否投影', default: 'false' },
+    { name: 'width', type: 'full | inset | 百分比', description: '图片宽度', default: 'full' },
+    { name: 'href', type: 'url', description: '点击跳转链接' },
+    { name: 'tone', type: 'dark | light', description: '仅当 caption-position="overlay" 时生效：贴底图注条用深底白字还是浅底', default: 'light' },
+    { name: 'aspect', type: '比例', description: '图片比例（如 9/16、4/3、1）：海报的节奏由比例决定；**不给就按原图**，不输出比例声明；**Android 已验**能按比例裁切而不压扁（单机单次，iOS 未验，§35.17）' },
+    { name: 'fit', type: 'cover | contain', description: '有了 aspect 后图怎么填：cover=填满并裁切，contain=完整显示、留底色；不给 aspect 时无效果', default: 'cover' },
+    { name: 'gap', type: 'css 长度', description: '图下的外边距；拼贴列里想贴死就写 gap="0"（以前写死成主题块间距，列底色永远漏一条）。显式给了就连图自己的下边距一起归零（否则主题内联到 `img` 上的 16px 会从包层塌出去，参数等于没生效）', default: '主题块间距' },
+  ],
+  notes:
+    '比例走 **`<img>` + `aspect-ratio` + `object-fit`**（不是背景图）：只有 img 才有 `alt` 与微信的点击看大图。' +
+    '代价：`object-fit` 一旦在读者端被丢掉，图会被**拉变形**（人变胖/变瘦）—— 这是该路线的失败信号；背景图路线（B）的失败信号是整块不显示。两条的实测对比见 docs/design/poster-layout.md §35.16 ②。',
+  slots: ['img', 'caption'],
+  body: 'raw',
+  render: renderImage,
+})
+
+export const galleryDefinition = defineComponent({
+  name: 'gallery',
+  category: 'image',
+  summary: '多图网格，2~4 列，自动排布并显示小图注。',
+  example: `:::gallery{cols="3" caption="图组说明"}
+![图一](https://example.com/1.jpg)
+![图二](https://example.com/2.jpg)
+![图三](https://example.com/3.jpg)
+:::`,
+  props: [
+    { name: 'cols', type: '1-4', description: '列数（默认按图片数量自动选 2 或 3）' },
+    { name: 'caption', type: 'text', description: '整组图注' },
+    { name: 'show-caption', type: 'boolean', description: '是否显示每张图的小图注', default: 'true' },
+  ],
+  body: 'raw',
+  render: renderGallery,
+})
+
+export const imageCardDefinition = defineComponent({
+  name: 'image-card',
+  category: 'image',
+  summary: '图文卡片：左图右文或上图下文，带标题与描述。',
+  example: `:::image-card{src="https://example.com/cover.jpg" title="卡片标题" desc="一句话描述" layout="left" href="https://example.com"}
+:::`,
+  props: [
+    { name: 'src', type: 'url', description: '图片地址' },
+    { name: 'title', type: 'text', description: '标题' },
+    { name: 'desc', type: 'text', description: '描述文字' },
+    { name: 'layout', type: 'left | top', description: '左图右文 / 上图下文', default: 'left' },
+    { name: 'href', type: 'url', description: '点击跳转链接' },
+  ],
+  body: 'raw',
+  render: renderImageCard,
+})
+
+export const carouselDefinition = defineComponent({
+  name: 'carousel',
+  category: 'image',
+  summary: '自动轮播图（SVG + SMIL，微信端真实播放，无需点击）。',
+  example: `:::carousel{height="200" interval="3"}
+![第一张](https://example.com/1.jpg)
+![第二张](https://example.com/2.jpg)
+:::`,
+  props: [
+    { name: 'height', type: 'number', description: '画布高度（viewBox 单位，宽度固定 320）', default: '200' },
+    { name: 'interval', type: 'number', description: '每张停留秒数', default: '3' },
+    { name: 'caption', type: 'text', description: '轮播下方说明' },
+  ],
+  notes: '微信会剥离 id，因此不能使用 SVG 渐变/裁剪引用；轮播用叠加 <image> + 错峰 opacity 动画实现。',
+  body: 'raw',
+  render: renderCarousel,
+})
+
+export const mediaDefinitions = [imageDefinition, galleryDefinition, imageCardDefinition, carouselDefinition]
+
+export const mediaComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> =
+  renderersOf(mediaDefinitions)

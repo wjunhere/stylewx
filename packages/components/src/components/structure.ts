@@ -1,6 +1,7 @@
 /**
  * 结构类组件：card / timeline / steps / compare / quote / toc。
  */
+import { defineComponent, renderersOf, TONE_CHOICES } from '../definition.js'
 import { css, escapeAttr, escapeHtml, boolProp, prop } from '../style.js'
 import { resolveTone } from '../palette.js'
 import type { ComponentNode, RenderContext } from '../types.js'
@@ -387,13 +388,114 @@ function renderToc(node: ComponentNode, ctx: RenderContext): string {
     })}">${escapeHtml(title)}</section>${items}</section>`
 }
 
-export const structureComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> = {
-  card: renderCard,
-  timeline: renderTimeline,
-  steps: renderSteps,
-  compare: renderCompare,
-  quote: renderQuote,
-  toc: renderToc,
-}
+export const cardDefinition = defineComponent({
+  name: 'card',
+  category: 'structure',
+  summary: '卡片容器：标题 + 正文，可设图标、配色与样式变体。',
+  example: `:::card{title="核心结论" tone="primary" icon="📌"}
+正文支持完整 Markdown，包括 **加粗**、列表、图片。
+:::`,
+  props: [
+    { name: 'title', type: 'text', description: '卡片标题（也可直接写在 :::card 后）' },
+    { name: 'tone', type: TONE_CHOICES, description: '配色', default: 'primary' },
+    { name: 'icon', type: 'emoji/文字', description: '标题前图标，缺省用色块' },
+    { name: 'variant', type: 'soft | plain | raised', description: '视觉变体', default: 'soft' },
+    { name: 'footer', type: 'text', description: '底部备注' },
+  ],
+  slots: ['title', 'titleIcon', 'body', 'footer'],
+  render: renderCard,
+})
+
+export const timelineDefinition = defineComponent({
+  name: 'timeline',
+  category: 'structure',
+  summary: '时间线：每行写「时间 | 内容」。',
+  example: `:::timeline{title="项目历程"}
+- 2023 | 项目启动
+- 2024-03 | 首版上线
+- 2025 | 组件库发布
+:::`,
+  props: [
+    { name: 'title', type: 'text', description: '时间线标题' },
+    { name: 'tone', type: TONE_CHOICES, description: '节点配色', default: 'primary' },
+  ],
+  body: 'raw',
+  render: renderTimeline,
+})
+
+export const stepsDefinition = defineComponent({
+  name: 'steps',
+  category: 'structure',
+  summary: '步骤条：每行写「标题 | 说明」，纵向或横向。',
+  example: `:::steps{layout="vertical"}
+1. 注册账号 | 用手机号完成注册
+2. 配置主题 | 选择或让 AI 生成主题
+3. 发布草稿 | 一键写入公众号草稿箱
+:::`,
+  props: [
+    { name: 'layout', type: 'vertical | horizontal', description: '排布方向', default: 'vertical' },
+    { name: 'tone', type: TONE_CHOICES, description: '序号配色', default: 'primary' },
+  ],
+  body: 'raw',
+  render: renderSteps,
+})
+
+export const compareDefinition = defineComponent({
+  name: 'compare',
+  category: 'structure',
+  summary: '左右对比：把两列表格渲染成两栏卡片。',
+  example: `:::compare{layout="stack"}
+| 旧方案 | 新方案 |
+| --- | --- |
+| 手动调格式 | AI 自动排版 |
+| 样式单调 | 组件丰富 |
+:::`,
+  props: [
+    { name: 'layout', type: 'stack | side', description: '上下堆叠 / 左右并排', default: 'stack' },
+    { name: 'left-tone', type: TONE_CHOICES, description: '左栏配色', default: 'neutral' },
+    { name: 'right-tone', type: TONE_CHOICES, description: '右栏配色', default: 'primary' },
+  ],
+  body: 'raw',
+  render: renderCompare,
+})
+
+export const quoteDefinition = defineComponent({
+  name: 'quote',
+  category: 'structure',
+  summary: '引用：大引号 + 正文 + 落款（无外框、无底色 —— 与 card 的「有边界容器」、callout 的「左侧注条」形状分开）。',
+  example: `:::quote{author="鲁迅" source="《热风》"}
+愿中国青年都摆脱冷气，只是向上走。
+:::`,
+  props: [
+    { name: 'author', type: 'text', description: '作者' },
+    { name: 'source', type: 'text', description: '出处' },
+    { name: 'tone', type: TONE_CHOICES, description: '配色', default: 'primary' },
+  ],
+  slots: ['text', 'author'],
+  render: renderQuote,
+})
+
+export const tocDefinition = defineComponent({
+  name: 'toc',
+  category: 'structure',
+  summary: '自动目录：根据文章二三级标题生成编号目录。',
+  example: `:::toc{title="本文目录" max-level="2"}
+:::`,
+  props: [
+    { name: 'title', type: 'text', description: '目录标题', default: '目录' },
+    { name: 'max-level', type: '2 | 3', description: '收录到几级标题', default: '2' },
+  ],
+  notes: '微信会拒绝 href="#…"（draft/add 直接报 45166），因此目录不含跳转链接，只做视觉编号。',
+  // toc 读的是全文标题，示例本体是空的；预览时补一小段带标题的文章，否则预览一片空白
+  previewPrefix: '## 第一章 · 起点\n\n正文示例。\n\n### 1.1 小节\n\n正文示例。\n\n## 第二章 · 终点\n\n正文示例。\n\n',
+  body: 'props',
+  selfContained: true,
+  render: renderToc,
+})
+
+export const structureDefinitions = [cardDefinition, timelineDefinition, stepsDefinition, compareDefinition, quoteDefinition, tocDefinition]
+
+export const structureComponents: Record<string, (node: ComponentNode, ctx: RenderContext) => string> =
+  renderersOf(structureDefinitions)
 
 export { parseRows }
